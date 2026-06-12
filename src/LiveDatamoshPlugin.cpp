@@ -1,0 +1,282 @@
+#include "LiveDatamoshPlugin.h"
+#include "InputManager.h"
+
+using namespace ofxCv;
+using namespace cv;
+
+struct PixelBR {
+    uint8_t r, g, b;
+    float getBrightness() const { return 0.299f * r + 0.587f * g + 0.114f * b; }
+};
+
+LiveDatamoshPlugin::LiveDatamoshPlugin() {
+    name = "Live Datamosh";
+    
+    params.setName(name);
+    params.add(active);
+    params.add(opacity);
+    params.add(doMosh);
+    params.add(moshStrength);
+    params.add(feedback);
+    params.add(mixAB);
+    params.add(doInvert);
+    params.add(doThreshold);
+    params.add(doPixelate);
+    params.add(doPosterize);
+    params.add(doEdges);
+    params.add(doPixelSort);
+    params.add(effectParam);
+    params.add(pixelateSize);
+    params.add(posterizeLevels);
+    params.add(sortThreshold);
+    params.add(sortDir);
+    params.add(processingScale);
+    params.add(sourceSelectA);
+    params.add(sourceSelectB);
+    params.add(filePathA);
+    params.add(filePathATrigger);
+    params.add(filePathB);
+    params.add(filePathBTrigger);
+    params.add(blendMode);
+}
+
+LiveDatamoshPlugin::~LiveDatamoshPlugin() {
+}
+
+void LiveDatamoshPlugin::setup(int width, int height) {
+    canvasWidth = width;
+    canvasHeight = height;
+    
+    vidPlayerA = std::make_shared<ofVideoPlayer>();
+    vidPlayerB = std::make_shared<ofVideoPlayer>();
+    
+    filePathA.addListener(this, &LiveDatamoshPlugin::onFilePathAChanged);
+    filePathB.addListener(this, &LiveDatamoshPlugin::onFilePathBChanged);
+    filePathATrigger.addListener(this, &LiveDatamoshPlugin::onFilePathATriggered);
+    filePathBTrigger.addListener(this, &LiveDatamoshPlugin::onFilePathBTriggered);
+}
+
+void LiveDatamoshPlugin::update(InputManager& inputManager) {
+    if (!active) return;
+
+    if (sourceSelectA == 1 && vidPlayerA->isLoaded()) vidPlayerA->update();
+    if (sourceSelectB == 1 && vidPlayerB->isLoaded()) vidPlayerB->update();
+
+    ofTexture textureA, textureB;
+
+    auto getTex = [&](int type, std::shared_ptr<ofVideoPlayer> localPlayer) -> ofTexture& {
+        if (type == 0) return inputManager.getCameraTexture();
+        if (type == 1) {
+            if (inputManager.isVideoActive()) return inputManager.getVideoTexture();
+            return localPlayer->getTexture();
+        }
+        if (type == 2) return inputManager.getSyphonTexture();
+        static ofTexture dummy; return dummy;
+    };
+
+    ofTexture& texA = getTex(sourceSelectA, vidPlayerA);
+    ofTexture& texB = getTex(sourceSelectB, vidPlayerB);
+
+    processDatamosh(texA, texB);
+}
+
+void LiveDatamoshPlugin::onFilePathAChanged(string& path) {
+    if (path != "") {
+        vidPlayerA->setVolume(0);
+        vidPlayerA->load(path);
+        vidPlayerA->play();
+        vidPlayerA->setLoopState(OF_LOOP_NORMAL);
+    }
+}
+
+void LiveDatamoshPlugin::onFilePathATriggered() {
+    string path = MacHelper::openFileDialog("Select Video A for Datamosh", {"mov", "mp4", "m4v", "avi"});
+    if (path != "") filePathA = path;
+}
+
+void LiveDatamoshPlugin::onFilePathBChanged(string& path) {
+    if (path != "") {
+        vidPlayerB->setVolume(0);
+        vidPlayerB->load(path);
+        vidPlayerB->play();
+        vidPlayerB->setLoopState(OF_LOOP_NORMAL);
+    }
+}
+
+void LiveDatamoshPlugin::onFilePathBTriggered() {
+    string path = MacHelper::openFileDialog("Select Video B for Datamosh", {"mov", "mp4", "m4v", "avi"});
+    if (path != "") filePathB = path;
+}
+
+bool LiveDatamoshPlugin::loadVideo(string path) {
+    filePathA = path;
+    sourceSelectA = 1;
+    return true;
+}
+
+void LiveDatamoshPlugin::processDatamosh(ofTexture& sourceA, ofTexture& sourceB) {
+    ofPixels pixA, pixB;
+    bool hasA = sourceA.isAllocated();
+    bool hasB = sourceB.isAllocated();
+
+    int scale = max(1, processingScale.get());
+    int procW = canvasWidth / scale;
+    int procH = canvasHeight / scale;
+
+    if (hasA) sourceA.readToPixels(pixA);
+    if (hasB) sourceB.readToPixels(pixB);
+
+    if (hasA || hasB) {
+        cv::Mat matA, matB, currentFrame;
+        if (hasA) {
+            matA = ofxCv::toCv(pixA);
+            cv::resize(matA, matA, cv::Size(procW, procH));
+            if (matA.channels() == 4) cv::cvtColor(matA, matA, cv::COLOR_RGBA2RGB);
+            if (matA.channels() == 1) cv::cvtColor(matA, matA, cv::COLOR_GRAY2RGB);
+        }
+        if (hasB) {
+            matB = ofxCv::toCv(pixB);
+            cv::resize(matB, matB, cv::Size(procW, procH));
+            if (matB.channels() == 4) cv::cvtColor(matB, matB, cv::COLOR_RGBA2RGB);
+            if (matB.channels() == 1) cv::cvtColor(matB, matB, cv::COLOR_GRAY2RGB);
+        }
+
+        if (!matA.empty() && !matB.empty()) {
+            if (matA.size() == matB.size() && matA.type() == matB.type()) {
+                cv::addWeighted(matA, 1.0 - (float)mixAB, matB, (float)mixAB, 0, currentFrame);
+            } else {
+                matA.copyTo(currentFrame); // Fallback if still mismatched
+            }
+        } else if (!matA.empty()) matA.copyTo(currentFrame);
+        else if (!matB.empty()) matB.copyTo(currentFrame);
+
+        if (currentFrame.empty()) return;
+
+        // Effects
+        if (doInvert) cv::bitwise_not(currentFrame, currentFrame);
+        if (doThreshold) {
+            cv::Mat grey; cv::cvtColor(currentFrame, grey, cv::COLOR_RGB2GRAY);
+            cv::threshold(grey, grey, effectParam * 255, 255, cv::THRESH_BINARY);
+            cv::cvtColor(grey, currentFrame, cv::COLOR_GRAY2RGB);
+        }
+        if (doPixelate) {
+            int pSize = max(1, (int)pixelateSize);
+            cv::Mat small; cv::resize(currentFrame, small, cv::Size(max(1,currentFrame.cols/pSize), max(1,currentFrame.rows/pSize)), 0, 0, cv::INTER_LINEAR);
+            cv::resize(small, currentFrame, currentFrame.size(), 0, 0, cv::INTER_NEAREST);
+        }
+        if (doPosterize) {
+            int levels = max(2, (int)posterizeLevels);
+            currentFrame.convertTo(currentFrame, CV_32F, 1.0/255.0);
+            currentFrame = currentFrame * levels;
+            for(int i=0; i<currentFrame.rows*currentFrame.cols*currentFrame.channels(); i++) { ((float*)currentFrame.data)[i] = floor(((float*)currentFrame.data)[i]); }
+            currentFrame = currentFrame / levels;
+            currentFrame.convertTo(currentFrame, CV_8U, 255.0);
+        }
+        if (doEdges) {
+            cv::Mat grey, edges; cv::cvtColor(currentFrame, grey, cv::COLOR_RGB2GRAY);
+            cv::Canny(grey, edges, effectParam * 100, effectParam * 200);
+            cv::cvtColor(edges, currentFrame, cv::COLOR_GRAY2RGB);
+        }
+        if (doPixelSort) pixelSort(currentFrame);
+
+        if (doMosh) {
+            if (!prevFrame.empty() && prevFrame.size() == currentFrame.size()) {
+                cv::Mat greyPrev, greyCurr;
+                cv::cvtColor(prevFrame, greyPrev, cv::COLOR_RGB2GRAY);
+                cv::cvtColor(currentFrame, greyCurr, cv::COLOR_RGB2GRAY);
+                flow.calcOpticalFlow(greyPrev, greyCurr);
+                cv::Mat flowMat = flow.getFlow();
+                cv::Mat mapX(currentFrame.size(), CV_32F), mapY(currentFrame.size(), CV_32F);
+                float force = moshStrength;
+                for (int y = 0; y < mapX.rows; y++) {
+                    for (int x = 0; x < mapX.cols; x++) {
+                        cv::Vec2f f = flowMat.at<cv::Vec2f>(y, x);
+                        mapX.at<float>(y, x) = (float)x - f[0] * force;
+                        mapY.at<float>(y, x) = (float)y - f[1] * force;
+                    }
+                }
+                cv::Mat warped;
+                if (accumulatedMat.size() == mapX.size()) {
+                    cv::remap(accumulatedMat, warped, mapX, mapY, cv::INTER_LINEAR);
+                    float fb = feedback;
+                    cv::addWeighted(warped, fb, currentFrame, 1.0 - fb, 0, accumulatedMat);
+                } else currentFrame.copyTo(accumulatedMat);
+            } else currentFrame.copyTo(accumulatedMat);
+        } else currentFrame.copyTo(accumulatedMat);
+
+        currentFrame.copyTo(prevFrame);
+        if (!moshedTexture.isAllocated() || moshedTexture.getWidth() != accumulatedMat.cols || moshedTexture.getHeight() != accumulatedMat.rows) {
+            moshedTexture.allocate(accumulatedMat.cols, accumulatedMat.rows, GL_RGB);
+        }
+        moshedTexture.loadData(accumulatedMat.ptr(), accumulatedMat.cols, accumulatedMat.rows, GL_RGB);
+    }
+}
+
+void LiveDatamoshPlugin::pixelSort(cv::Mat& mat) {
+    if (mat.empty() || mat.type() != CV_8UC3) return;
+    float threshold = sortThreshold * 255.0f;
+    bool horizontal = (sortDir == 0);
+    
+    if (!horizontal) {
+        cv::transpose(mat, mat);
+    }
+
+    for (int y = 0; y < mat.rows; y++) {
+        PixelBR* row = mat.ptr<PixelBR>(y);
+        int x = 0;
+        while (x < mat.cols) {
+            // Find start of span
+            while (x < mat.cols && row[x].getBrightness() < threshold) x++;
+            int start = x;
+            // Find end of span
+            while (x < mat.cols && row[x].getBrightness() >= threshold) x++;
+            int end = x;
+            
+            if (start < end) {
+                std::sort(row + start, row + end, [](const PixelBR& a, const PixelBR& b) {
+                    return a.getBrightness() < b.getBrightness();
+                });
+            }
+        }
+    }
+
+    if (!horizontal) {
+        cv::transpose(mat, mat);
+    }
+}
+
+void LiveDatamoshPlugin::draw(ofFbo& renderTarget, InputManager& inputManager) {
+    if (!active || !moshedTexture.isAllocated()) return;
+
+    renderTarget.begin();
+    ofClear(0, 0, 0, 0);
+    ofPushStyle();
+    ofSetColor(255, opacity * 255);
+    ofEnableBlendMode(OF_BLENDMODE_ALPHA);
+    moshedTexture.draw(0, 0, renderTarget.getWidth(), renderTarget.getHeight());
+    ofPopStyle();
+    renderTarget.end();
+}
+
+void LiveDatamoshPlugin::drawPreview(float x, float y, float w, float h, InputManager& inputManager) {
+    ofPushStyle();
+    ofFill();
+    ofSetColor(0);
+    ofDrawRectangle(x, y, w, h);
+    if (moshedTexture.isAllocated()) {
+        ofSetColor(255);
+        moshedTexture.draw(x, y, w, h);
+    } else {
+        ofSetColor(150);
+        ofDrawBitmapString("No Input", x + w/2 - 30, y + h/2);
+    }
+    ofSetColor(255);
+    ofNoFill();
+    ofDrawRectangle(x, y, w, h);
+    ofDrawBitmapString(name, x + 5, y + 15);
+    ofPopStyle();
+}
+
+ofParameterGroup& LiveDatamoshPlugin::getParameters() {
+    return params;
+}
