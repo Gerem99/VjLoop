@@ -126,6 +126,8 @@ void TextGeneratorPlugin::loadFont(int index) {
 }
 
 void TextGeneratorPlugin::update(InputManager& inputManager) {
+    if (!active || opacity == 0.0f) return;
+
     // Sync Text from GUI if it changed
     string guiText = liveTextInput;
     
@@ -348,8 +350,15 @@ void TextGeneratorPlugin::drawPreview(float x, float y, float w, float h, InputM
     ofDrawRectangle(x, y, w, h);
     ofSetColor(colorPicker);
     if (font.isLoaded()) {
-        float sw = font.stringWidth("ABC") * 0.2f;
-        font.drawString("ABC", x + w/2 - sw/2, y + h/2 + 10);
+        ofPushMatrix();
+        ofTranslate(x + w/2, y + h/2 + 10);
+        float scaleX = w / std::max(10.0f, font.stringWidth("ABC"));
+        float scaleY = h / std::max(10.0f, font.getLineHeight());
+        float scale = std::min(scaleX, scaleY) * 0.8f;
+        ofScale(scale, scale);
+        float sw = font.stringWidth("ABC");
+        font.drawString("ABC", -sw/2, 0);
+        ofPopMatrix();
     } else {
         ofDrawBitmapString("TEXT", x + w/2 - 20, y + h/2);
     }

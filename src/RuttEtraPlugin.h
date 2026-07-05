@@ -35,6 +35,7 @@ protected:
     ofMesh mesh;
     ofShader ruttEtraShader;
     ofEasyCam cam;
+    ofFbo outputFbo; // Cached render so drawPreview() doesn't re-run the mesh/shader pass
     
     ofParameterGroup params;
     ofParameter<float> zDepth{"Z-Depth", 50.0f, 0.0f, 200.0f};

@@ -42,7 +42,8 @@ void RuttEtraPlugin::setup(int width, int height) {
     // Setup Shader
     string vert = 
         "#version 120\n"
-        "uniform sampler2D tex;\n"
+        "uniform sampler2DRect tex;\n"
+        "uniform vec2 texSize;\n"
         "uniform float zDepth;\n"
         "uniform float yDisplacement;\n"
         "uniform int displaceMode;\n"
@@ -50,14 +51,14 @@ void RuttEtraPlugin::setup(int width, int height) {
         "uniform int drawMode;\n"
         "varying vec2 texCoordVarying;\n"
         "void main() {\n"
-        "    vec2 uv = vec2(gl_MultiTexCoord0.x, 1.0 - gl_MultiTexCoord0.y);\n"
-        "    vec4 texCol = texture2D(tex, uv);\n"
+        "    vec2 uv = vec2(gl_MultiTexCoord0.x, 1.0 - gl_MultiTexCoord0.y) * texSize;\n"
+        "    vec4 texCol = texture2DRect(tex, uv);\n"
         "    if (vertexSmoothing > 0.0) {\n"
-        "        float offset = vertexSmoothing * 0.003;\n"
-        "        vec4 colL = texture2D(tex, uv + vec2(-offset, 0.0));\n"
-        "        vec4 colR = texture2D(tex, uv + vec2(offset, 0.0));\n"
-        "        vec4 colU = texture2D(tex, uv + vec2(0.0, -offset));\n"
-        "        vec4 colD = texture2D(tex, uv + vec2(0.0, offset));\n"
+        "        float offset = vertexSmoothing * 0.003 * max(texSize.x, texSize.y);\n"
+        "        vec4 colL = texture2DRect(tex, uv + vec2(-offset, 0.0));\n"
+        "        vec4 colR = texture2DRect(tex, uv + vec2(offset, 0.0));\n"
+        "        vec4 colU = texture2DRect(tex, uv + vec2(0.0, -offset));\n"
+        "        vec4 colD = texture2DRect(tex, uv + vec2(0.0, offset));\n"
         "        texCol = (texCol + colL + colR + colU + colD) / 5.0;\n"
         "    }\n"
         "    float displaceVal = 0.0;\n"
@@ -77,7 +78,7 @@ void RuttEtraPlugin::setup(int width, int height) {
         "    }\n"
         "    gl_Position = gl_ModelViewProjectionMatrix * pos;\n"
         "    texCoordVarying = uv;\n"
-        "    gl_FrontColor = texture2D(tex, uv);\n"
+        "    gl_FrontColor = texture2DRect(tex, uv);\n"
         "}\n";
     string frag = "#version 120\n varying vec4 gl_Color; void main() { gl_FragColor = gl_Color; }\n";
     ruttEtraShader.setupShaderFromSource(GL_VERTEX_SHADER, vert);
@@ -85,10 +86,16 @@ void RuttEtraPlugin::setup(int width, int height) {
     ruttEtraShader.linkProgram();
 
     oscReceiver.setup(9005);
+
+    outputFbo.allocate(width, height, GL_RGBA);
+    outputFbo.getTexture().setTextureMinMagFilter(GL_NEAREST, GL_NEAREST);
+    outputFbo.begin();
+    ofClear(0, 0, 0, 0);
+    outputFbo.end();
 }
 
 void RuttEtraPlugin::update(InputManager& inputManager) {
-    if (!active) return;
+    if (!active || opacity == 0.0f) return;
 
     while (oscReceiver.hasWaitingMessages()) {
         ofxOscMessage m;
@@ -101,6 +108,7 @@ void RuttEtraPlugin::update(InputManager& inputManager) {
     }
 
     if (inputSource == 1 && localVidPlayer->isLoaded()) {
+        if (!localVidPlayer->isPlaying()) localVidPlayer->play();
         localVidPlayer->update();
     }
 
@@ -174,14 +182,24 @@ void RuttEtraPlugin::draw(ofFbo& renderTarget, InputManager& inputManager) {
     ofTexture* currentTex = nullptr;
     if (inputSource == 0) currentTex = &inputManager.getCameraTexture();
     else if (inputSource == 1) {
-        if (inputManager.isVideoActive()) currentTex = &inputManager.getVideoTexture();
-        else currentTex = &localVidPlayer->getTexture();
+        // Prefer this plugin's own locally-loaded file over the Global
+        // Inputs panel's video, matching GlitchLibraryPlugin's precedence
+        // (an override texture from Node Graph wiring still wins first).
+        if (inputManager.overrideTex != nullptr) currentTex = &inputManager.getVideoTexture();
+        else if (localVidPlayer->isLoaded()) currentTex = &localVidPlayer->getTexture();
+        else if (inputManager.isVideoActive()) currentTex = &inputManager.getVideoTexture();
     }
     else if (inputSource == 2) currentTex = &inputManager.getSyphonTexture();
+    else if (inputSource == 3) { // Chain - the running master composite, fed via overrideTex (see ofApp.cpp)
+        if (inputManager.overrideTex != nullptr) currentTex = &inputManager.getCameraTexture();
+    }
 
-    renderTarget.begin();
+    // Render into our own cached FBO (not renderTarget directly) so
+    // drawPreview() can reuse this result instead of re-running the mesh
+    // and shader pass a second time just for the dashboard thumbnail.
+    outputFbo.begin();
     ofClear(0, 0, 0, 0);
-    
+
     if (vertexSmoothing > 0.0) {
         ofEnableSmoothing();
         ofEnableAlphaBlending();
@@ -211,7 +229,7 @@ void RuttEtraPlugin::draw(ofFbo& renderTarget, InputManager& inputManager) {
     }
     
     cam.setDistance(camDistance);
-    cam.begin();
+    cam.begin(ofRectangle(0, 0, outputFbo.getWidth(), outputFbo.getHeight()));
     ofRotateXDeg(currentRotation.x);
     ofRotateYDeg(currentRotation.y);
     ofRotateZDeg(currentRotation.z);
@@ -219,6 +237,9 @@ void RuttEtraPlugin::draw(ofFbo& renderTarget, InputManager& inputManager) {
     ruttEtraShader.begin();
     if (currentTex && currentTex->isAllocated()) {
         ruttEtraShader.setUniformTexture("tex", *currentTex, 0);
+        ruttEtraShader.setUniform2f("texSize", currentTex->getWidth(), currentTex->getHeight());
+    } else {
+        ruttEtraShader.setUniform2f("texSize", 1920.0f, 1080.0f);
     }
     ruttEtraShader.setUniform1f("zDepth", zDepth);
     ruttEtraShader.setUniform1f("yDisplacement", yDisplacement);
@@ -240,6 +261,12 @@ void RuttEtraPlugin::draw(ofFbo& renderTarget, InputManager& inputManager) {
     
     ruttEtraShader.end();
     cam.end();
+    outputFbo.end();
+
+    renderTarget.begin();
+    ofClear(0, 0, 0, 0);
+    ofSetColor(255);
+    outputFbo.draw(0, 0, renderTarget.getWidth(), renderTarget.getHeight());
     renderTarget.end();
 }
 
@@ -254,35 +281,11 @@ void RuttEtraPlugin::drawPreview(float x, float y, float w, float h, InputManage
     ofSetColor(0);
     ofDrawRectangle(x, y, w, h);
     
-    ofTexture* currentTex = nullptr;
-    if (inputSource == 0) currentTex = &inputManager.getCameraTexture();
-    else if (inputSource == 1) {
-        if (inputManager.isVideoActive()) currentTex = &inputManager.getVideoTexture();
-        else currentTex = &localVidPlayer->getTexture();
-    }
-    else if (inputSource == 2) currentTex = &inputManager.getSyphonTexture();
-
-    if (currentTex && currentTex->isAllocated()) {
-        ofPushMatrix();
-        ofTranslate(x + w/2, y + h/2);
-        
-        // Use shader
-        ruttEtraShader.begin();
-        ruttEtraShader.setUniformTexture("tex", *currentTex, 0);
-        ruttEtraShader.setUniform1f("zDepth", zDepth);
-        ruttEtraShader.setUniform1f("yDisplacement", yDisplacement);
-        ruttEtraShader.setUniform1i("displaceMode", displaceMode);
-        ruttEtraShader.setUniform1f("vertexSmoothing", vertexSmoothing);
-        ruttEtraShader.setUniform1i("drawMode", drawMode);
-        
-        // Scale to fit preview area
-        float scale = std::min(w / 1920.0f, h / 1080.0f);
-        ofScale(scale, scale);
-        
-        mesh.draw();
-        
-        ruttEtraShader.end();
-        ofPopMatrix();
+    // Reuse the FBO draw() already rendered this frame instead of re-running
+    // the full mesh + shader pass a second time just for this thumbnail.
+    if (outputFbo.isAllocated()) {
+        ofSetColor(255);
+        outputFbo.draw(x, y, w, h);
     }
 
     // UI Overlay
@@ -297,10 +300,10 @@ void RuttEtraPlugin::drawPreview(float x, float y, float w, float h, InputManage
 
 void RuttEtraPlugin::onFilePathChanged(string& path) {
     if (path != "") {
+        localVidPlayer->loadAsync(path);
         localVidPlayer->setVolume(0);
-        localVidPlayer->load(path);
-        localVidPlayer->play();
         localVidPlayer->setLoopState(OF_LOOP_NORMAL);
+        inputSource = 1; // Switch to File input so the loaded video is actually shown
     }
 }
 

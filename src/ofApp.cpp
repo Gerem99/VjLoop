@@ -1,4 +1,11 @@
 #include "ofApp.h"
+#include "SourceNodes.h"
+#include "GlslEditorNode.h"
+#include "FeedbackNode.h"
+#include "BrutalistFXNode.h"
+#include "PluginNodes.h"
+#include "ModulatorNodes.h"
+#include "AiNodes.h"
 
 void ofApp::setup() {
     if (bInitialized) return;
@@ -8,8 +15,12 @@ void ofApp::setup() {
     ofSetVerticalSync(true);
 
     masterFbo.allocate(1920, 1080, GL_RGBA);
+    masterFbo.getTexture().setTextureMinMagFilter(GL_NEAREST, GL_NEAREST);
     pluginIntermediateFbo.allocate(1920, 1080, GL_RGBA);
-    
+    pluginIntermediateFbo.getTexture().setTextureMinMagFilter(GL_NEAREST, GL_NEAREST);
+    chainFbo.allocate(1920, 1080, GL_RGBA);
+    chainFbo.getTexture().setTextureMinMagFilter(GL_NEAREST, GL_NEAREST);
+
     masterServer.setName("LOOP Master Output");
 
     inputManager.setup();
@@ -29,7 +40,70 @@ void ofApp::setup() {
     systemManager.globalClear.addListener(this, &ofApp::onGlobalClear);
     
     selectedPluginIndex = -1;
+    setupNodeGraph();
     bInitialized = true;
+}
+
+void ofApp::setupNodeGraph() {
+    nodeGraph.setup(1920, 1080);
+    
+    // Add Nodes
+    auto cam = std::make_shared<CameraNode>(&inputManager);
+    auto video = std::make_shared<VideoNode>(&inputManager);
+    auto syphon = std::make_shared<SyphonNode>(&inputManager);
+    auto glsl = std::make_shared<GlslEditorNode>();
+    auto feedback = std::make_shared<FeedbackNode>();
+    auto fx = std::make_shared<BrutalistFXNode>();
+    auto output = std::make_shared<OutputNode>();
+    
+    nodeGraph.addNode(cam);
+    nodeGraph.addNode(video);
+    nodeGraph.addNode(syphon);
+    nodeGraph.addNode(glsl);
+    nodeGraph.addNode(feedback);
+    nodeGraph.addNode(fx);
+    nodeGraph.addNode(output);
+    
+    auto alchemy = std::make_shared<AlchemyNode>(&inputManager);
+    auto text = std::make_shared<TextNode>(&inputManager);
+    auto glitch = std::make_shared<GlitchNode>(&inputManager);
+    auto datamosh = std::make_shared<DatamoshNode>(&inputManager);
+    auto rutt = std::make_shared<RuttEtraNode>(&inputManager);
+    auto mix = std::make_shared<MixNode>();
+    auto syphonOut = std::make_shared<SyphonOutNode>();
+    auto oscillator = std::make_shared<OscillatorNode>();
+    
+    nodeGraph.addNode(alchemy);
+    nodeGraph.addNode(text);
+    nodeGraph.addNode(glitch);
+    nodeGraph.addNode(datamosh);
+    nodeGraph.addNode(rutt);
+    nodeGraph.addNode(mix);
+    nodeGraph.addNode(syphonOut);
+    nodeGraph.addNode(oscillator);
+    
+    // Default patching connection: cam -> glsl -> feedback -> fx -> output
+    nodeGraph.connect("cam", "out", "glsl", "in");
+    nodeGraph.connect("glsl", "out", "feedback", "in");
+    nodeGraph.connect("feedback", "out", "fx", "in");
+    nodeGraph.connect("fx", "out", "output", "in");
+    
+    // Setup overlays
+    liveConsole.setup(&nodeGraph);
+    nodeGui.setup(&nodeGraph);
+    
+    // Initialize AI API capabilities
+    // AiManager::getInstance().setup();
+    
+    // Default mode -> NodeGraph
+    engineMode = 1;
+    
+    // Link double click event
+    nodeGui.onNodeDoubleClicked = [this](std::shared_ptr<Node> node) {
+        if (node->id == "glsl") {
+            liveConsole.active = true;
+        }
+    };
 }
 
 void ofApp::update() {
@@ -41,36 +115,78 @@ void ofApp::update() {
     }
 
     inputManager.update();
+    // AiManager::getInstance().update();
 
-    // 1. Update Plugins
-    for (auto& p : plugins) {
-        if (p->active) {
+    if (engineMode == 0) {
+        masterFbo.begin();
+        ofClear(0, 0, 0, 0);
+        masterFbo.end();
+
+        // Update + composite each active plugin in one interleaved pass (stack
+        // order = the </> reorder order) so a plugin whose Input Source is set
+        // to "Chain" can be fed the master composite as accumulated so far,
+        // i.e. everything already stacked/chained below it. Plugins left on
+        // Cam/File/Syphon are unaffected - they keep reading the shared raw
+        // feed and layering independently, same as before.
+        for (auto& p : plugins) {
+            if (!p->active) continue;
+
+            // Snapshot masterFbo's current content - can't sample it directly
+            // while it's the bound render target for the blend step below.
+            chainFbo.begin();
+            ofClear(0, 0, 0, 0);
+            ofSetColor(255);
+            masterFbo.draw(0, 0);
+            chainFbo.end();
+
+            // Kept active across both update() and draw() below - some
+            // plugins (e.g. RuttEtraPlugin) only pick their input texture
+            // inside draw(), not update().
+            bool feedChain = p->needsChainInput();
+            if (feedChain) inputManager.setOverrideTexture(&chainFbo.getTexture());
+
             p->update(inputManager);
+
+            if (p->opacity > 0.0f) {
+                p->draw(pluginIntermediateFbo, inputManager);
+
+                masterFbo.begin();
+                // Apply individual blend mode
+                if (p->blendMode == 1) ofEnableBlendMode(OF_BLENDMODE_ADD);
+                else if (p->blendMode == 2) ofEnableBlendMode(OF_BLENDMODE_SCREEN);
+                else if (p->blendMode == 3) ofEnableBlendMode(OF_BLENDMODE_MULTIPLY);
+                else ofEnableAlphaBlending(); // 0 is Alpha
+
+                ofSetColor(255, 255, 255, p->opacity * 255.0f);
+                pluginIntermediateFbo.draw(0, 0);
+                ofDisableAlphaBlending();
+                masterFbo.end();
+            }
+
+            if (feedChain) inputManager.clearOverrideTexture();
         }
-    }
 
-    // 2. Composite Master FBO
-    masterFbo.begin();
-    ofClear(0, 0, 0, 0);
-    ofEnableAlphaBlending();
-    for (auto& p : plugins) {
-        if (p->active && p->opacity > 0.0f) {
-            p->draw(pluginIntermediateFbo, inputManager);
-            
-            // Apply individual blend mode
-            if (p->blendMode == 1) ofEnableBlendMode(OF_BLENDMODE_ADD);
-            else if (p->blendMode == 2) ofEnableBlendMode(OF_BLENDMODE_SCREEN);
-            else if (p->blendMode == 3) ofEnableBlendMode(OF_BLENDMODE_MULTIPLY);
-            else ofEnableAlphaBlending(); // 0 is Alpha
+        masterServer.publishTexture(&masterFbo.getTexture());
+    } else {
+        // 1. Update Node Graph
+        nodeGraph.update();
+        
+        // 2. Update Overlays
+        nodeGui.update();
+        liveConsole.update();
 
-            ofSetColor(255, 255, 255, p->opacity * 255.0f);
-            pluginIntermediateFbo.draw(0, 0);
+        // 3. Composite output into masterFbo
+        auto outNode = std::dynamic_pointer_cast<OutputNode>(nodeGraph.getNode("output"));
+        masterFbo.begin();
+        ofClear(0, 0, 0, 255);
+        if (outNode) {
+            ofSetColor(255);
+            outNode->internalFbo.draw(0, 0);
         }
-    }
-    ofDisableAlphaBlending();
-    masterFbo.end();
+        masterFbo.end();
 
-    masterServer.publishTexture(&masterFbo.getTexture());
+        masterServer.publishTexture(&masterFbo.getTexture());
+    }
 }
 
 void ofApp::draw() {
@@ -102,84 +218,102 @@ void ofApp::draw() {
     ofSetColor(255, 0, 128);
     ofDrawRectangle(0, 53, ofGetWidth(), 2);
     ofSetColor(255);
-    ofDrawBitmapString("LOOP // UNIFIED VISUAL ENGINE", 20, 32);
+    if (engineMode == 0) {
+        ofDrawBitmapString("LOOP // UNIFIED VISUAL ENGINE (Press \\ to toggle mode)", 20, 32);
+    } else {
+        ofDrawBitmapString("LOOP // MODULAR NODE ENGINE (\\: mode | TAB: toggle GUI | `: Console)", 20, 32);
+    }
     ofPopStyle();
 
     // Master Preview
-    float previewX = 1080.0f;
-    float previewY = 590.0f;
-    float previewW = 500.0f;
-    float previewH = 281.0f;
+    if (engineMode == 1 && !draggingPreview && !resizingPreview) {
+        // Just for initialization if it hasn't been moved yet. Actually, let's keep it persistent across modes.
+    }
+    
     ofPushStyle();
     ofSetColor(0);
-    ofDrawRectangle(previewX, previewY, previewW, previewH);
+    ofDrawRectangle(previewRect);
     ofSetColor(255);
-    masterFbo.draw(previewX, previewY, previewW, previewH);
+    masterFbo.draw(previewRect);
     ofNoFill();
     ofSetColor(255, 0, 128, 200);
-    ofDrawRectangle(previewX, previewY, previewW, previewH);
+    ofDrawRectangle(previewRect);
+    
+    // Draw resize handle
+    if (!previewFullscreen) {
+        ofFill();
+        ofDrawRectangle(previewRect.x + previewRect.width - 15, previewRect.y + previewRect.height - 15, 15, 15);
+    }
     ofPopStyle();
 
-    systemManager.drawGui();
-    if (selectedPluginIndex != -1) {
-        pluginGui.draw();
-    }
-
-    inputManager.drawGui();
-
-    // Bottom Plugin List (Dashboard)
-    float listX = 20.0f;
-    float listY = 625.0f;
-    float listW = 1020.0f;
-    float listH = 250.0f;
-    ofPushStyle();
-    ofFill();
-    ofSetColor(15, 15, 22, 220);
-    ofDrawRectRounded(listX, listY, listW, listH, 6);
-    
-    for (int i = 0; i < plugins.size(); i++) {
-        float px = listX + 15.0f + i * 200.0f;
-        float py = listY + 45.0f;
-        float pw = 190.0f;
-        float ph = 107.0f;
-        
-        if (plugins[i]->active || i == selectedPluginIndex) {
-            plugins[i]->drawPreview(px, py, pw, ph, inputManager);
-        } else {
-            ofPushStyle();
-            ofFill();
-            ofSetColor(30, 30, 40);
-            ofDrawRectangle(px, py, pw, ph);
-            ofSetColor(100);
-            ofDrawBitmapString(plugins[i]->name, px + 10, py + 20);
-            ofPopStyle();
+    if (engineMode == 0) {
+        systemManager.drawGui();
+        if (selectedPluginIndex != -1) {
+            pluginGui.draw();
         }
-        
-        // Pipeline Controls (Move Left / Right)
+
+        inputManager.drawGui();
+
+        // Bottom Plugin List (Dashboard)
+        float listX = 20.0f;
+        float listY = 625.0f;
+        float listW = 1020.0f;
+        float listH = 250.0f;
         ofPushStyle();
         ofFill();
-        ofSetColor(40, 40, 50, 200);
-        if (i > 0) {
-            ofDrawRectangle(px, py - 30, 40, 25);
-            ofSetColor(255);
-            ofDrawBitmapString("<", px + 15, py - 13);
+        ofSetColor(15, 15, 22, 220);
+        ofDrawRectRounded(listX, listY, listW, listH, 6);
+        
+        for (int i = 0; i < plugins.size(); i++) {
+            float px = listX + 15.0f + i * 200.0f;
+            float py = listY + 45.0f;
+            float pw = 190.0f;
+            float ph = 107.0f;
+            
+            if (plugins[i]->active || i == selectedPluginIndex) {
+                plugins[i]->drawPreview(px, py, pw, ph, inputManager);
+            } else {
+                ofPushStyle();
+                ofFill();
+                ofSetColor(30, 30, 40);
+                ofDrawRectangle(px, py, pw, ph);
+                ofSetColor(100);
+                ofDrawBitmapString(plugins[i]->name, px + 10, py + 20);
+                ofPopStyle();
+            }
+            
+            // Pipeline Controls (Move Left / Right)
+            ofPushStyle();
+            ofFill();
             ofSetColor(40, 40, 50, 200);
-        }
-        if (i < (int)plugins.size() - 1) {
-            ofDrawRectangle(px + pw - 40, py - 30, 40, 25);
-            ofSetColor(255);
-            ofDrawBitmapString(">", px + pw - 25, py - 13);
+            if (i > 0) {
+                ofDrawRectangle(px, py - 30, 40, 25);
+                ofSetColor(255);
+                ofDrawBitmapString("<", px + 15, py - 13);
+                ofSetColor(40, 40, 50, 200);
+            }
+            if (i < (int)plugins.size() - 1) {
+                ofDrawRectangle(px + pw - 40, py - 30, 40, 25);
+                ofSetColor(255);
+                ofDrawBitmapString(">", px + pw - 25, py - 13);
+            }
+            ofPopStyle();
+
+            if (i == selectedPluginIndex) {
+                ofNoFill();
+                ofSetLineWidth(3);
+                ofSetColor(0, 255, 255);
+                ofDrawRectangle(px, py, pw, ph);
+            }
         }
         ofPopStyle();
-
-        if (i == selectedPluginIndex) {
-            ofNoFill();
-            ofSetLineWidth(3);
-            ofSetColor(0, 255, 255);
-            ofDrawRectangle(px, py, pw, ph);
-        }
+    } else {
+        // Draw Node GUI Canvas
+        nodeGui.draw();
+        
+        // Draw Live Code Console Overlay
+        liveConsole.draw();
     }
-    ofPopStyle();
 }
 
 void ofApp::onGlobalClear() {
@@ -188,8 +322,36 @@ void ofApp::onGlobalClear() {
 }
 
 void ofApp::keyPressed(int key) {
-    if (key == ' ') systemManager.globalStop = true;
+    if (drawingWindow && ofGetCurrentWindow() == drawingWindow) {
+        drawingWindow->makeCurrent();
+    }
+
+    // Global Hotkeys (Intercepted before typing)
+    if (key == '`' || key == '~') {
+        liveConsole.active = !liveConsole.active;
+        return;
+    }
     
+    if (key == '\\') {
+        engineMode = (engineMode == 0) ? 1 : 0;
+        return;
+    }
+
+    if (engineMode == 1) {
+        if (key == OF_KEY_TAB) {
+            nodeGui.active = !nodeGui.active;
+            return;
+        }
+        if (liveConsole.active) {
+            liveConsole.keyPressed(key);
+        }
+        // Node Graph mode has no use for legacy plugin key handling
+        // (space-bar stop, TextGenerator typing, etc.) - don't fall through.
+        return;
+    }
+
+    if (key == ' ') systemManager.globalStop = true;
+
     for (auto& p : plugins) {
         if (p->name == "TextGenerator" || p->active) {
             p->keyPressed(key);
@@ -198,22 +360,86 @@ void ofApp::keyPressed(int key) {
 }
 
 void ofApp::keyReleased(int key) {
-    for (auto& p : plugins) if (p->active) p->keyReleased(key);
+    if (drawingWindow && ofGetCurrentWindow() == drawingWindow) {
+        drawingWindow->makeCurrent();
+    }
+    if (engineMode == 0) {
+        for (auto& p : plugins) if (p->active) p->keyReleased(key);
+    }
 }
 
 void ofApp::mouseMoved(int x, int y) {}
 
 void ofApp::mouseDragged(int x, int y, int button) {
+    if (resizingPreview) {
+        // Drag freely, but keep the box locked to the final output's aspect ratio.
+        float aspect = masterFbo.getWidth() / masterFbo.getHeight();
+        float newW = std::max(100.0f, x - previewRect.x);
+        float newH = newW / aspect;
+        if (newH < 56.0f) {
+            newH = 56.0f;
+            newW = newH * aspect;
+        }
+        previewRect.width = newW;
+        previewRect.height = newH;
+        return;
+    }
+    if (draggingPreview) {
+        previewRect.x = x - dragOffset.x;
+        previewRect.y = y - dragOffset.y;
+        return;
+    }
+
     if (drawingWindow && ofGetCurrentWindow() == drawingWindow) {
+        drawingWindow->makeCurrent();
         for (auto& p : plugins) if (p->name == "Alchemy") p->mouseDragged(x, y, button);
     } else {
-        for (auto& p : plugins) if (p->active) p->mouseDragged(x, y, button);
+        if (engineMode == 1) {
+            if (liveConsole.active) return;
+            nodeGui.mouseDragged(x, y, button);
+        } else {
+            for (auto& p : plugins) if (p->active) p->mouseDragged(x, y, button);
+        }
     }
 }
 
 void ofApp::mousePressed(int x, int y, int button) {
     if (drawingWindow && ofGetCurrentWindow() == drawingWindow) {
+        drawingWindow->makeCurrent();
         for (auto& p : plugins) if (p->name == "Alchemy") p->mousePressed(x, y, button);
+        return;
+    }
+
+    // Check Master Preview resize / drag
+    ofRectangle resizeHandle(previewRect.x + previewRect.width - 15, previewRect.y + previewRect.height - 15, 15, 15);
+    if (!previewFullscreen && resizeHandle.inside(x, y)) {
+        resizingPreview = true;
+        return;
+    } else if (previewRect.inside(x, y)) {
+        uint64_t now = ofGetElapsedTimeMillis();
+        if (now - lastPreviewClickTime < 300) {
+            // Double click toggle fullscreen
+            previewFullscreen = !previewFullscreen;
+            if (previewFullscreen) {
+                previousPreviewRect = previewRect;
+                previewRect.set(0, 0, ofGetWidth(), ofGetHeight());
+            } else {
+                previewRect = previousPreviewRect;
+            }
+            draggingPreview = false;
+        } else {
+            if (!previewFullscreen) {
+                draggingPreview = true;
+                dragOffset = ofVec2f(x - previewRect.x, y - previewRect.y);
+            }
+        }
+        lastPreviewClickTime = now;
+        return;
+    }
+
+    if (engineMode == 1) {
+        if (liveConsole.active) return;
+        nodeGui.mousePressed(x, y, button);
         return;
     }
 
@@ -258,7 +484,21 @@ void ofApp::mousePressed(int x, int y, int button) {
 }
 
 void ofApp::mouseReleased(int x, int y, int button) {
-    for (auto& p : plugins) if (p->active) p->mouseReleased(x, y, button);
+    if (draggingPreview || resizingPreview) {
+        draggingPreview = false;
+        resizingPreview = false;
+        return;
+    }
+
+    if (drawingWindow && ofGetCurrentWindow() == drawingWindow) {
+        drawingWindow->makeCurrent();
+    }
+    if (engineMode == 1) {
+        if (liveConsole.active) return;
+        nodeGui.mouseReleased(x, y, button);
+    } else {
+        for (auto& p : plugins) if (p->active) p->mouseReleased(x, y, button);
+    }
 }
 
 void ofApp::mouseEntered(int x, int y) {}

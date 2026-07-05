@@ -16,11 +16,24 @@ public:
 
     ofParameterGroup& getParameters();
 
-    bool isCameraActive() { return camToggle; }
-    bool isSyphonActive() { return syphonToggle; }
-    bool isVideoActive() { return videoToggle; }
+    bool isCameraActive() { return overrideTex != nullptr ? true : camToggle.get(); }
+    bool isSyphonActive() { return overrideTex != nullptr ? true : syphonToggle.get(); }
+    bool isVideoActive() { return overrideTex != nullptr ? true : videoToggle.get(); }
 
     void loadVideo(string path);
+
+    ofTexture* overrideTex = nullptr;
+    void setOverrideTexture(ofTexture* tex) { overrideTex = tex; }
+    void clearOverrideTexture() { overrideTex = nullptr; }
+    
+    void setCameraActive(bool active) { camToggle.set(active); }
+    bool isCameraToggleOn() { return camToggle.get(); }
+    
+    void setSyphonActive(bool active) { syphonToggle.set(active); }
+    bool isSyphonToggleOn() { return syphonToggle.get(); }
+    
+    void setVideoActive(bool active) { videoToggle.set(active); }
+    bool isVideoToggleOn() { return videoToggle.get(); }
 
 private:
     // Sources

@@ -1,6 +1,6 @@
+ofxOpenCv
 ofxCv
 ofxGui
-ofxOpenCv
+ofxOsc
 ofxPostGlitch
 ofxSyphon
-ofxOsc

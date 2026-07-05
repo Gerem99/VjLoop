@@ -13,6 +13,7 @@ int main() {
     settings.setPosition(ofVec2f(100, 100)); // Will likely be moved by OS or user
     settings.resizable = true;
     settings.title = "Alchemy Live Drawing";
+    settings.shareContextWith = mainWindow;
     auto alchemyWindow = ofCreateWindow(settings);
 
     auto app = make_shared<ofApp>();

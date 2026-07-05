@@ -20,6 +20,10 @@ public:
     ofParameterGroup& getParameters() override;
     void drawPreview(float x, float y, float w, float h, InputManager& inputManager) override;
 
+    bool needsChainInput() const override {
+        return sourceSelectA == 3 || sourceSelectB == 3;
+    }
+
     bool loadVideo(string path) override;
 
 protected:
@@ -54,10 +58,13 @@ protected:
     ofParameter<int> posterizeLevels{"Posterize Levels", 4, 2, 32};
     ofParameter<float> sortThreshold{"Sort Threshold", 0.5f, 0.0f, 1.0f};
     ofParameter<int> sortDir{"Sort Dir", 0, 0, 1};
-    ofParameter<int> processingScale{"Processing Scale", 1, 1, 4};
+    // Defaults to 2 (quarter the pixel count for optical flow / remap-map cost) -
+    // the final draw() upscales back to full canvas size regardless, so this is
+    // a free win for a glitch engine where per-pixel precision isn't the point.
+    ofParameter<int> processingScale{"Processing Scale", 2, 1, 4};
     
-    ofParameter<int> sourceSelectA{"Source A", 0, 0, 2}; // 0: Cam, 1: File, 2: Syphon
-    ofParameter<int> sourceSelectB{"Source B", 1, 0, 2};
+    ofParameter<int> sourceSelectA{"Source A", 0, 0, 3}; // 0: Cam, 1: File, 2: Syphon, 3: Chain
+    ofParameter<int> sourceSelectB{"Source B", 1, 0, 3};
     
     ofParameter<string> filePathA{"File A", ""};
     ofParameter<void> filePathATrigger{"Select File A"};

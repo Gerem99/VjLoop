@@ -21,6 +21,7 @@ void InputManager::setup() {
     // Initialize Syphon
     syphonDir.setup();
     syphonFbo.allocate(1280, 720, GL_RGB);
+    syphonFbo.getTexture().setTextureMinMagFilter(GL_NEAREST, GL_NEAREST);
     
     camDeviceIndex.addListener(this, &InputManager::onCamDeviceChanged);
     currentVideoPath.addListener(this, &InputManager::onVideoPathChanged);
@@ -46,6 +47,10 @@ void InputManager::update() {
     }
 
     if (videoToggle && videoPlayer.isLoaded()) {
+        if (!videoPlayer.isPlaying()) {
+            videoPlayer.play();
+            videoPlayer.setLoopState(OF_LOOP_NORMAL);
+        }
         videoPlayer.update();
     }
 }
@@ -55,26 +60,22 @@ void InputManager::drawGui() {
 }
 
 ofTexture& InputManager::getCameraTexture() {
-    return vidGrabber.getTexture();
+    return overrideTex ? *overrideTex : vidGrabber.getTexture();
 }
 
 ofTexture& InputManager::getSyphonTexture() {
-    return syphonFbo.getTexture();
+    return overrideTex ? *overrideTex : syphonFbo.getTexture();
 }
 
 ofTexture& InputManager::getVideoTexture() {
-    return videoPlayer.getTexture();
+    return overrideTex ? *overrideTex : videoPlayer.getTexture();
 }
 
 void InputManager::loadVideo(string path) {
+    videoPlayer.loadAsync(path);
     videoPlayer.setVolume(0);
-    videoPlayer.load(path);
-    if (videoPlayer.isLoaded()) {
-        videoPlayer.play();
-        videoPlayer.setLoopState(OF_LOOP_NORMAL);
-        currentVideoPath = path;
-        videoToggle = true;
-    }
+    currentVideoPath = path;
+    videoToggle = true;
 }
 
 ofParameterGroup& InputManager::getParameters() {

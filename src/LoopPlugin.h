@@ -43,10 +43,18 @@ public:
         return true;
     }
 
+    // Whether this plugin currently wants to be fed the running master
+    // composite ("Chain" input source) instead of a raw Cam/File/Syphon
+    // feed. Overridden by plugins with more than one selectable source
+    // (e.g. LiveDatamoshPlugin's independent Source A/B).
+    virtual bool needsChainInput() const {
+        return inputSource == 3;
+    }
+
     // Core properties
     ofParameter<bool> active{"Active", false};
     ofParameter<float> opacity{"Opacity", 1.0f, 0.0f, 1.0f};
-    ofParameter<int> inputSource{"Input Source", 0, 0, 2}; // 0: Cam, 1: File, 2: Syphon
+    ofParameter<int> inputSource{"Input Source", 0, 0, 3}; // 0: Cam, 1: File, 2: Syphon, 3: Chain
     ofParameter<int> blendMode{"Blend Mode", 0, 0, 3}; // 0: Alpha, 1: Add, 2: Screen, 3: Multiply
     ofParameter<string> filePath{"File Path", ""};
     ofParameter<void> filePathTrigger{"Select File"};

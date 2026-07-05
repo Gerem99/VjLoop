@@ -17,12 +17,24 @@ void GlitchLibraryPlugin::setup(int width, int height) {
     s.internalformat = GL_RGB;
     
     combinedInputFbo.allocate(s);
+    combinedInputFbo.getTexture().setTextureMinMagFilter(GL_NEAREST, GL_NEAREST);
     processedFbo.allocate(s);
+    processedFbo.getTexture().setTextureMinMagFilter(GL_NEAREST, GL_NEAREST);
     maskedFbo.allocate(s);
+    maskedFbo.getTexture().setTextureMinMagFilter(GL_NEAREST, GL_NEAREST);
     cleanInputFbo.allocate(s);
+    cleanInputFbo.getTexture().setTextureMinMagFilter(GL_NEAREST, GL_NEAREST);
     finalFbo.allocate(s);
+    finalFbo.getTexture().setTextureMinMagFilter(GL_NEAREST, GL_NEAREST);
+
+    ofFboSettings halfS = s;
+    halfS.width = std::max(1, width / 2);
+    halfS.height = std::max(1, height / 2);
+    glitchProcFbo.allocate(halfS);
+    glitchProcFbo.getTexture().setTextureMinMagFilter(GL_NEAREST, GL_NEAREST);
 
     motionMaskTex.allocate(160, 120, GL_LUMINANCE);
+    motionMaskTex.setTextureMinMagFilter(GL_NEAREST, GL_NEAREST);
     motionMaskPixels.allocate(160, 120, OF_PIXELS_GRAY);
     fboPixels.allocate(width, height, OF_PIXELS_RGB);
     lowResPixels.allocate(160, 120, OF_PIXELS_RGB);
@@ -165,7 +177,8 @@ void GlitchLibraryPlugin::setup(int width, int height) {
     slitscanBuffer.clear();
     for(int i = 0; i < maxSlitscanHistory; i++) {
         ofFbo fbo;
-        fbo.allocate(width, height, GL_RGB);
+        fbo.allocate(width / 2, height / 2, GL_RGB);
+        fbo.getTexture().setTextureMinMagFilter(GL_NEAREST, GL_NEAREST);
         slitscanBuffer.push_back(fbo);
     }
 
@@ -223,7 +236,7 @@ void GlitchLibraryPlugin::setup(int width, int height) {
 }
 
 void GlitchLibraryPlugin::update(InputManager& inputManager) {
-    if (!active) return;
+    if (!active || opacity == 0.0f) return;
 
     // Master Chaos Modulation
     float chaos = glitchChaos.get();
@@ -232,6 +245,7 @@ void GlitchLibraryPlugin::update(InputManager& inputManager) {
     }
 
     if (inputSource == 1 && localVidPlayer->isLoaded()) {
+        if (!localVidPlayer->isPlaying()) localVidPlayer->play();
         localVidPlayer->update();
     }
 
@@ -244,14 +258,20 @@ void GlitchLibraryPlugin::update(InputManager& inputManager) {
             inputManager.getCameraTexture().draw(0, 0, combinedInputFbo.getWidth(), combinedInputFbo.getHeight());
         }
     } else if (inputSource == 1) { // File
-        if (inputManager.isVideoActive()) {
+        if (inputManager.overrideTex != nullptr) {
             inputManager.getVideoTexture().draw(0, 0, combinedInputFbo.getWidth(), combinedInputFbo.getHeight());
         } else if (localVidPlayer->isLoaded()) {
             localVidPlayer->getTexture().draw(0, 0, combinedInputFbo.getWidth(), combinedInputFbo.getHeight());
+        } else if (inputManager.isVideoActive()) {
+            inputManager.getVideoTexture().draw(0, 0, combinedInputFbo.getWidth(), combinedInputFbo.getHeight());
         }
     } else if (inputSource == 2) { // Syphon
         if (inputManager.isSyphonActive()) {
             inputManager.getSyphonTexture().draw(0, 0, combinedInputFbo.getWidth(), combinedInputFbo.getHeight());
+        }
+    } else if (inputSource == 3) { // Chain - the running master composite, fed via overrideTex (see ofApp.cpp)
+        if (inputManager.overrideTex != nullptr) {
+            inputManager.getCameraTexture().draw(0, 0, combinedInputFbo.getWidth(), combinedInputFbo.getHeight());
         }
     }
 
@@ -398,9 +418,26 @@ void GlitchLibraryPlugin::update(InputManager& inputManager) {
     }
     maskedFbo.end();
 
-    maskedFbo.readToPixels(fboPixels);
+    // Mesh-glitch needs texcoords in full-res pixel space (gridMesh was built
+    // for the full canvas), so that combo alone keeps the full-res path.
+    // Otherwise, skip the readback/JPEG round-trip entirely when FBO Glitch
+    // is off (previously ran unconditionally every frame, then just
+    // re-uploaded the same pixels unchanged when the toggle was off), and
+    // process the JPEG glitch pass at half-res when it's the only toggle on.
+    bool useMeshGlitch = enableFboGlitch.get() && enableMeshGlitch.get();
 
     if (enableFboGlitch.get()) {
+        if (useMeshGlitch) {
+            maskedFbo.readToPixels(fboPixels);
+        } else {
+            glitchProcFbo.begin();
+            ofClear(0, 0, 0, 0);
+            ofSetColor(255);
+            maskedFbo.draw(0, 0, glitchProcFbo.getWidth(), glitchProcFbo.getHeight());
+            glitchProcFbo.end();
+            glitchProcFbo.readToPixels(fboPixels);
+        }
+
         ofImageQualityType qual = OF_IMAGE_QUALITY_MEDIUM;
         int q = fboJpegQuality.get();
         if (q <= 20) qual = OF_IMAGE_QUALITY_WORST;
@@ -426,12 +463,18 @@ void GlitchLibraryPlugin::update(InputManager& inputManager) {
         }
 
         ofLoadImage(fboJpegTexture, fboJpegBuffer);
-    } else {
-        fboJpegTexture.loadData(fboPixels);
+        fboJpegTexture.setTextureMinMagFilter(GL_NEAREST, GL_NEAREST);
     }
 
-    displacedMesh = gridMesh;
-    if (enableFboGlitch.get() && enableMeshGlitch.get()) {
+    finalFbo.begin();
+    ofClear(0, 0, 0, 0);
+    ofSetColor(255);
+    if (!enableFboGlitch.get()) {
+        // No glitch pass active - pass the masked composite straight through
+        // at full res, no readback/JPEG round-trip needed at all.
+        maskedFbo.draw(0, 0, finalFbo.getWidth(), finalFbo.getHeight());
+    } else if (useMeshGlitch) {
+        displacedMesh = gridMesh;
         float time = ofGetElapsedTimef() * meshNoiseSpeed.get();
         float scale = meshNoiseScale.get();
         float displace = meshDisplace.get();
@@ -440,29 +483,30 @@ void GlitchLibraryPlugin::update(InputManager& inputManager) {
         for (size_t i = 0; i < vertices.size(); i++) {
             float xVal = vertices[i].x;
             float yVal = vertices[i].y;
-            
+
             float noiseX = ofSignedNoise(xVal * scale, yVal * scale, time);
             float noiseY = ofSignedNoise(xVal * scale + 100.0f, yVal * scale + 100.0f, time);
             float noiseZ = ofSignedNoise(xVal * scale + 200.0f, yVal * scale + 200.0f, time);
-            
+
             vertices[i].x += noiseX * displace;
             vertices[i].y += noiseY * displace;
             vertices[i].z += noiseZ * displace;
         }
-    }
 
-    finalFbo.begin();
-    ofClear(0, 0, 0, 0);
-    ofSetColor(255);
-    if (fboJpegTexture.isAllocated()) {
-        fboJpegTexture.bind();
-        displacedMesh.draw();
-        fboJpegTexture.unbind();
+        if (fboJpegTexture.isAllocated()) {
+            fboJpegTexture.bind();
+            displacedMesh.draw();
+            fboJpegTexture.unbind();
+        }
+    } else if (fboJpegTexture.isAllocated()) {
+        // fboJpegTexture is half-res here (no mesh involved) - plain scaled
+        // draw upscales it back to the full canvas.
+        fboJpegTexture.draw(0, 0, finalFbo.getWidth(), finalFbo.getHeight());
     }
     finalFbo.end();
 
     slitscanBuffer[slitscanBufferIndex].begin();
-    finalFbo.draw(0, 0);
+    finalFbo.draw(0, 0, combinedInputFbo.getWidth() / 2, combinedInputFbo.getHeight() / 2);
     slitscanBuffer[slitscanBufferIndex].end();
     
     slitscanBufferIndex = (slitscanBufferIndex + 1) % maxSlitscanHistory;
@@ -494,7 +538,7 @@ void GlitchLibraryPlugin::draw(ofFbo& renderTarget, InputManager& inputManager) 
             float targetY = y * scaleY;
             float targetSliceH = h * scaleY;
             
-            slitscanBuffer[targetIdx].getTexture().drawSubsection(0, targetY, targetW, targetSliceH, 0, y, sourceW, h);
+            slitscanBuffer[targetIdx].getTexture().drawSubsection(0, targetY, targetW, targetSliceH, 0, y / 2.0f, sourceW / 2.0f, h / 2.0f);
         }
     } else {
         finalFbo.draw(0, 0, targetW, targetH);
@@ -535,10 +579,10 @@ void GlitchLibraryPlugin::drawPreview(float x, float y, float w, float h, InputM
 
 void GlitchLibraryPlugin::onFilePathChanged(string& path) {
     if (path != "") {
+        localVidPlayer->loadAsync(path);
         localVidPlayer->setVolume(0);
-        localVidPlayer->load(path);
-        localVidPlayer->play();
         localVidPlayer->setLoopState(OF_LOOP_NORMAL);
+        inputSource = 1; // Switch to File input so the loaded video is actually shown
     }
 }
 

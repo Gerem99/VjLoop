@@ -57,20 +57,34 @@ void LiveDatamoshPlugin::setup(int width, int height) {
 }
 
 void LiveDatamoshPlugin::update(InputManager& inputManager) {
-    if (!active) return;
+    if (!active || opacity == 0.0f) return;
 
-    if (sourceSelectA == 1 && vidPlayerA->isLoaded()) vidPlayerA->update();
-    if (sourceSelectB == 1 && vidPlayerB->isLoaded()) vidPlayerB->update();
+    if (sourceSelectA == 1 && vidPlayerA->isLoaded()) {
+        if (!vidPlayerA->isPlaying()) vidPlayerA->play();
+        vidPlayerA->update();
+    }
+    if (sourceSelectB == 1 && vidPlayerB->isLoaded()) {
+        if (!vidPlayerB->isPlaying()) vidPlayerB->play();
+        vidPlayerB->update();
+    }
 
     ofTexture textureA, textureB;
 
     auto getTex = [&](int type, std::shared_ptr<ofVideoPlayer> localPlayer) -> ofTexture& {
         if (type == 0) return inputManager.getCameraTexture();
         if (type == 1) {
+            // Prefer this plugin's own locally-loaded file over the Global
+            // Inputs panel's video, matching GlitchLibraryPlugin's precedence
+            // (an override texture from Node Graph wiring still wins first).
+            if (inputManager.overrideTex != nullptr) return inputManager.getVideoTexture();
+            if (localPlayer->isLoaded()) return localPlayer->getTexture();
             if (inputManager.isVideoActive()) return inputManager.getVideoTexture();
-            return localPlayer->getTexture();
+            static ofTexture dummy; return dummy;
         }
         if (type == 2) return inputManager.getSyphonTexture();
+        if (type == 3) { // Chain - the running master composite, fed via overrideTex (see ofApp.cpp)
+            if (inputManager.overrideTex != nullptr) return inputManager.getCameraTexture();
+        }
         static ofTexture dummy; return dummy;
     };
 
@@ -82,10 +96,10 @@ void LiveDatamoshPlugin::update(InputManager& inputManager) {
 
 void LiveDatamoshPlugin::onFilePathAChanged(string& path) {
     if (path != "") {
+        vidPlayerA->loadAsync(path);
         vidPlayerA->setVolume(0);
-        vidPlayerA->load(path);
-        vidPlayerA->play();
         vidPlayerA->setLoopState(OF_LOOP_NORMAL);
+        sourceSelectA = 1; // Switch to File input so the loaded video is actually shown
     }
 }
 
@@ -96,10 +110,10 @@ void LiveDatamoshPlugin::onFilePathATriggered() {
 
 void LiveDatamoshPlugin::onFilePathBChanged(string& path) {
     if (path != "") {
+        vidPlayerB->loadAsync(path);
         vidPlayerB->setVolume(0);
-        vidPlayerB->load(path);
-        vidPlayerB->play();
         vidPlayerB->setLoopState(OF_LOOP_NORMAL);
+        sourceSelectB = 1; // Switch to File input so the loaded video is actually shown
     }
 }
 
@@ -130,15 +144,19 @@ void LiveDatamoshPlugin::processDatamosh(ofTexture& sourceA, ofTexture& sourceB)
         cv::Mat matA, matB, currentFrame;
         if (hasA) {
             matA = ofxCv::toCv(pixA);
-            cv::resize(matA, matA, cv::Size(procW, procH));
-            if (matA.channels() == 4) cv::cvtColor(matA, matA, cv::COLOR_RGBA2RGB);
-            if (matA.channels() == 1) cv::cvtColor(matA, matA, cv::COLOR_GRAY2RGB);
+            if (!matA.empty() && matA.cols > 0 && matA.rows > 0) {
+                cv::resize(matA, matA, cv::Size(procW, procH));
+                if (matA.channels() == 4) cv::cvtColor(matA, matA, cv::COLOR_RGBA2RGB);
+                if (matA.channels() == 1) cv::cvtColor(matA, matA, cv::COLOR_GRAY2RGB);
+            }
         }
         if (hasB) {
             matB = ofxCv::toCv(pixB);
-            cv::resize(matB, matB, cv::Size(procW, procH));
-            if (matB.channels() == 4) cv::cvtColor(matB, matB, cv::COLOR_RGBA2RGB);
-            if (matB.channels() == 1) cv::cvtColor(matB, matB, cv::COLOR_GRAY2RGB);
+            if (!matB.empty() && matB.cols > 0 && matB.rows > 0) {
+                cv::resize(matB, matB, cv::Size(procW, procH));
+                if (matB.channels() == 4) cv::cvtColor(matB, matB, cv::COLOR_RGBA2RGB);
+                if (matB.channels() == 1) cv::cvtColor(matB, matB, cv::COLOR_GRAY2RGB);
+            }
         }
 
         if (!matA.empty() && !matB.empty()) {
@@ -186,20 +204,23 @@ void LiveDatamoshPlugin::processDatamosh(ofTexture& sourceA, ofTexture& sourceB)
                 cv::cvtColor(currentFrame, greyCurr, cv::COLOR_RGB2GRAY);
                 flow.calcOpticalFlow(greyPrev, greyCurr);
                 cv::Mat flowMat = flow.getFlow();
-                cv::Mat mapX(currentFrame.size(), CV_32F), mapY(currentFrame.size(), CV_32F);
-                float force = moshStrength;
-                for (int y = 0; y < mapX.rows; y++) {
-                    for (int x = 0; x < mapX.cols; x++) {
-                        cv::Vec2f f = flowMat.at<cv::Vec2f>(y, x);
-                        mapX.at<float>(y, x) = (float)x - f[0] * force;
-                        mapY.at<float>(y, x) = (float)y - f[1] * force;
+                
+                if (!flowMat.empty() && flowMat.size() == currentFrame.size()) {
+                    cv::Mat mapX(currentFrame.size(), CV_32F), mapY(currentFrame.size(), CV_32F);
+                    float force = moshStrength;
+                    for (int y = 0; y < mapX.rows; y++) {
+                        for (int x = 0; x < mapX.cols; x++) {
+                            cv::Vec2f f = flowMat.at<cv::Vec2f>(y, x);
+                            mapX.at<float>(y, x) = (float)x - f[0] * force;
+                            mapY.at<float>(y, x) = (float)y - f[1] * force;
+                        }
                     }
-                }
-                cv::Mat warped;
-                if (accumulatedMat.size() == mapX.size()) {
-                    cv::remap(accumulatedMat, warped, mapX, mapY, cv::INTER_LINEAR);
-                    float fb = feedback;
-                    cv::addWeighted(warped, fb, currentFrame, 1.0 - fb, 0, accumulatedMat);
+                    cv::Mat warped;
+                    if (accumulatedMat.size() == mapX.size() && accumulatedMat.type() == currentFrame.type()) {
+                        cv::remap(accumulatedMat, warped, mapX, mapY, cv::INTER_LINEAR);
+                        float fb = feedback;
+                        cv::addWeighted(warped, fb, currentFrame, 1.0 - fb, 0, accumulatedMat);
+                    } else currentFrame.copyTo(accumulatedMat);
                 } else currentFrame.copyTo(accumulatedMat);
             } else currentFrame.copyTo(accumulatedMat);
         } else currentFrame.copyTo(accumulatedMat);

@@ -11,6 +11,9 @@
 #include "TextGeneratorPlugin.h"
 #include "InputManager.h"
 #include "SystemManager.h"
+#include "NodeGraph.h"
+#include "LiveConsole.h"
+#include "NodeGui.h"
 #include <vector>
 #include <memory>
 
@@ -43,6 +46,7 @@ private:
     // Master Composition
     ofFbo masterFbo;
     ofFbo pluginIntermediateFbo;
+    ofFbo chainFbo; // Snapshot of masterFbo per-plugin, feeds "Chain" input source
     ofxSyphonServer masterServer;
     
     // Core Managers
@@ -55,7 +59,21 @@ private:
     
     // Main UI
     ofxPanel pluginGui; // Dynamic panel for selected plugin
+    ofRectangle previewRect{1080.0f, 590.0f, 500.0f, 281.0f};
+    ofRectangle previousPreviewRect;
+    bool previewFullscreen = false;
+    uint64_t lastPreviewClickTime = 0;
+    bool draggingPreview = false;
+    bool resizingPreview = false;
+    ofVec2f dragOffset;
     
+    // VjLoop v2 Node Engine
+    NodeGraph nodeGraph;
+    LiveConsole liveConsole;
+    NodeGui nodeGui;
+    int engineMode = 0; // 0: Plugins, 1: Node Graph
+    
+    void setupNodeGraph();
     void updatePluginGui();
     void onGlobalClear();
     

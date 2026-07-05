@@ -107,8 +107,8 @@ void AlchemyPlugin::mousePressed(int x, int y, int button) {
     // If we're coming from the drawing window, coordinates are already 0-1920, 0-1080
     // If from main window, they are raw. 
     // We should map from window size to canvas size.
-    float mx = ofMap(x, 0, ofGetWidth(), 0, canvasWidth);
-    float my = ofMap(y, 0, ofGetHeight(), 0, canvasHeight);
+    float mx = ofMap(x, 0, ofGetCurrentWindow()->getWidth(), 0, canvasWidth);
+    float my = ofMap(y, 0, ofGetCurrentWindow()->getHeight(), 0, canvasHeight);
     
     lastMousePoint_main = ofPoint(mx, my);
     lastMousePoint_mirrorH = ofPoint(canvasWidth - mx, my);
@@ -119,8 +119,8 @@ void AlchemyPlugin::mousePressed(int x, int y, int button) {
 }
 
 void AlchemyPlugin::mouseDragged(int x, int y, int button) {
-    float mx = ofMap(x, 0, ofGetWidth(), 0, canvasWidth);
-    float my = ofMap(y, 0, ofGetHeight(), 0, canvasHeight);
+    float mx = ofMap(x, 0, ofGetCurrentWindow()->getWidth(), 0, canvasWidth);
+    float my = ofMap(y, 0, ofGetCurrentWindow()->getHeight(), 0, canvasHeight);
     ofPoint current_p(mx, my);
     
     float speed = ofDist(lastMousePoint_main.x, lastMousePoint_main.y, current_p.x, current_p.y);

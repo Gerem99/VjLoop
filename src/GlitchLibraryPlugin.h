@@ -121,6 +121,7 @@ protected:
     ofFbo maskedFbo;
     ofFbo cleanInputFbo;
     ofFbo finalFbo;
+    ofFbo glitchProcFbo; // Half-res scratch buffer for the FBO Glitch JPEG pass
     // ofFbo syphonOutputFbo; // Removed per requirements
     ofTexture noiseTexture;
     ofTexture motionMaskTex;
