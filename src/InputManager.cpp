@@ -56,7 +56,9 @@ void InputManager::update() {
 }
 
 void InputManager::drawGui() {
-    gui.draw();
+    if (active) {
+        gui.draw();
+    }
 }
 
 ofTexture& InputManager::getCameraTexture() {

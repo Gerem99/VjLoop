@@ -350,6 +350,11 @@ void ofApp::keyPressed(int key) {
         return;
     }
 
+    if (key == OF_KEY_TAB) {
+        inputManager.active = !inputManager.active;
+        return;
+    }
+
     if (key == ' ') systemManager.globalStop = true;
 
     for (auto& p : plugins) {

@@ -10,6 +10,8 @@ public:
     void update();
     void drawGui();
 
+    bool active = true;
+
     ofTexture& getCameraTexture();
     ofTexture& getSyphonTexture();
     ofTexture& getVideoTexture();
