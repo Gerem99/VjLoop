@@ -123,13 +123,13 @@ public:
 
     void update() override {
         Pin* inPin = getInputPin("in");
-        if (inPin && inPin->textureVal && inPin->textureVal->isAllocated()) {
-            internalFbo.begin();
-            ofClear(0, 0, 0, 255);
+        internalFbo.begin();
+        ofClear(0, 0, 0, 255);
+        if (active && inPin && inPin->textureVal && inPin->textureVal->isAllocated()) {
             ofSetColor(255);
             inPin->textureVal->draw(0, 0, internalFbo.getWidth(), internalFbo.getHeight());
-            internalFbo.end();
         }
+        internalFbo.end();
     }
 
     void draw() override {}
@@ -158,15 +158,15 @@ public:
     
     void update() override {
         ofTexture* inTex = getConnectedTexture("in");
-        
+
         internalFbo.begin();
         ofClear(0, 0, 0, 0);
-        if (inTex && inTex->isAllocated()) {
+        if (active && inTex && inTex->isAllocated()) {
             ofSetColor(255);
             inTex->draw(0, 0, internalFbo.getWidth(), internalFbo.getHeight());
         }
         internalFbo.end();
-        
+
         syphonServer.publishTexture(&internalFbo.getTexture());
     }
     

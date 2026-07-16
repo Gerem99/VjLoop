@@ -72,7 +72,8 @@ void ofApp::setupNodeGraph() {
     auto mix = std::make_shared<MixNode>();
     auto syphonOut = std::make_shared<SyphonOutNode>();
     auto oscillator = std::make_shared<OscillatorNode>();
-    
+    auto aiGlsl = std::make_shared<AiGlslNode>();
+
     nodeGraph.addNode(alchemy);
     nodeGraph.addNode(text);
     nodeGraph.addNode(glitch);
@@ -81,6 +82,7 @@ void ofApp::setupNodeGraph() {
     nodeGraph.addNode(mix);
     nodeGraph.addNode(syphonOut);
     nodeGraph.addNode(oscillator);
+    nodeGraph.addNode(aiGlsl);
     
     // Default patching connection: cam -> glsl -> feedback -> fx -> output
     nodeGraph.connect("cam", "out", "glsl", "in");
@@ -93,7 +95,7 @@ void ofApp::setupNodeGraph() {
     nodeGui.setup(&nodeGraph);
     
     // Initialize AI API capabilities
-    // AiManager::getInstance().setup();
+    AiManager::getInstance().setup();
     
     // Default mode -> NodeGraph
     engineMode = 1;
@@ -115,7 +117,7 @@ void ofApp::update() {
     }
 
     inputManager.update();
-    // AiManager::getInstance().update();
+    AiManager::getInstance().update();
 
     if (engineMode == 0) {
         masterFbo.begin();

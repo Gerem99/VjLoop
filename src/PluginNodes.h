@@ -137,9 +137,15 @@ public:
     void update() override {
         ofTexture* bgTex = getConnectedTexture("bg");
         ofTexture* fgTex = getConnectedTexture("fg");
+
+        if (!active) {
+            getOutputPin("out")->textureVal = bgTex;
+            return;
+        }
+
         float opacity = getFloatValue("opacity");
         int blendMode = getIntValue("blendMode");
-        
+
         internalFbo.begin();
         ofClear(0, 0, 0, 0);
         

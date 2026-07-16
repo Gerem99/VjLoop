@@ -60,6 +60,12 @@ public:
     
     void draw() override {
         ofTexture* inputTex = getConnectedTexture("in");
+
+        if (!active) {
+            getOutputPin("out")->textureVal = inputTex;
+            return;
+        }
+
         fbo.begin();
         ofClear(0, 0, 0, 0);
         if (compileSuccess && inputTex && inputTex->isAllocated()) {
@@ -72,13 +78,13 @@ public:
             shader.setUniform1f("param3", getFloatValue("param3"));
             
             ofSetColor(255);
-            inputTex->draw(0, 0);
-            
+            inputTex->draw(0, 0, fbo.getWidth(), fbo.getHeight());
+
             shader.end();
         } else if (inputTex && inputTex->isAllocated()) {
             // Passthrough if compile failed
             ofSetColor(255);
-            inputTex->draw(0, 0);
+            inputTex->draw(0, 0, fbo.getWidth(), fbo.getHeight());
         }
         fbo.end();
         
