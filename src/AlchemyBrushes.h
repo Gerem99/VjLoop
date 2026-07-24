@@ -8,6 +8,7 @@ public:
     virtual void update() = 0;
     virtual void draw(ofFbo &canvas, ofPoint current_p, ofPoint prev_p, float speed, ofColor color, float brushSensitivity, float spatterSize, ofBlendMode blendMode) = 0;
     virtual string getName() = 0;
+    virtual void mouseReleased() {} // most brushes don't care; RibbonBrush uses it to let go of the strand it's dragging
 };
 
 // Plain hard-edged circle dab. Deliberately NOT textured/anti-aliased: the
@@ -39,7 +40,10 @@ public:
     void setup() override {}
     void update() override {}
     void draw(ofFbo &canvas, ofPoint current_p, ofPoint prev_p, float speed, ofColor color, float brushSensitivity, float spatterSize, ofBlendMode blendMode) override {
-        for(int i=0; i<40; i++) {
+        // 18 dabs, not the original 40 - this is called once per drag
+        // sub-step (up to 32 of them) times up to 4 mirrors, so the per-call
+        // count matters a lot for how heavy a fast Splatter stroke feels.
+        for(int i=0; i<18; i++) {
             float randomSize = ofRandom(0.5, 2.0);
             if (ofRandom(0, 1) < 0.1) {
                 randomSize = ofRandom(5.0, 15.0);
@@ -59,8 +63,13 @@ public:
     void setup() override {}
     void update() override {}
     void draw(ofFbo &canvas, ofPoint current_p, ofPoint prev_p, float speed, ofColor color, float brushSensitivity, float spatterSize, ofBlendMode blendMode) override {
+        // Radius matches the single-dot fallback below - it was half that
+        // (brushSensitivity/2) before, making the actual stroke render at
+        // half the width of its own starting dot: a ~0.5px radius circle at
+        // the default sensitivity, which is effectively invisible with no
+        // anti-aliasing to soften it.
         if (prev_p.x != 0 || prev_p.y != 0) {
-            drawStampedLine(prev_p, current_p, brushSensitivity / 2.0f, color, brushSensitivity * 0.4f);
+            drawStampedLine(prev_p, current_p, brushSensitivity, color, brushSensitivity * 0.4f);
         } else {
             drawStamp(current_p, brushSensitivity, color);
         }
@@ -123,23 +132,48 @@ struct DripParticle {
 };
 
 class DripBrush : public Brush {
-    vector<DripParticle> drips;
-    float gravity = 0.1;
 public:
-    void setup() override { drips.clear(); }
+    void setup() override { distanceSinceSpawn = 0; }
+    void setCanvas(ofFbo* c) { canvasPtr = c; }
+
+    // Ages/falls every drip and re-stamps the live ones into the canvas -
+    // called exactly once per real app frame, unlike draw() below which can
+    // fire many times in a single frame (once per fast-drag sub-step, times
+    // up to 4 mirrors). Spawning AND redrawing the whole accumulated particle
+    // list from inside draw() meant a fast stroke could re-stamp hundreds of
+    // drips dozens of times in one frame - that redraw storm was the "glitchy"
+    // look. Splitting spawn (gated by distance, in draw()) from render (here,
+    // once per frame) fixes both the runaway growth and the repeated redraws.
     void update() override {
+        bool anyAlive = false;
         for (auto it = drips.begin(); it != drips.end(); ) {
             it->velocity.y += gravity;
             it->position += it->velocity;
             it->lifetime--;
-            if (it->lifetime <= 0) it = drips.erase(it);
-            else ++it;
+            if (it->lifetime <= 0) { it = drips.erase(it); continue; }
+            anyAlive = true;
+            ++it;
+        }
+        if (anyAlive && canvasPtr) {
+            canvasPtr->begin();
+            for (const auto& drip : drips) {
+                ofColor c = drip.color;
+                c.a = (unsigned char)ofMap(drip.lifetime, 0, drip.maxLifetime, 0, drip.color.a);
+                drawStamp(drip.position, drip.size, c);
+            }
+            canvasPtr->end();
         }
     }
-    void draw(ofFbo &canvas, ofPoint current_p, ofPoint prev_p, float speed, ofColor color, float brushSensitivity, float spatterSize, ofBlendMode blendMode) override {
-        drawStampedLine(prev_p, current_p, brushSensitivity / 2.0f, color, brushSensitivity * 0.5f);
 
-        int numDrips = ofRandom(1, 5);
+    void draw(ofFbo &canvas, ofPoint current_p, ofPoint prev_p, float speed, ofColor color, float brushSensitivity, float spatterSize, ofBlendMode blendMode) override {
+        drawStampedLine(prev_p, current_p, brushSensitivity, color, brushSensitivity * 0.5f);
+
+        distanceSinceSpawn += ofDist(current_p.x, current_p.y, prev_p.x, prev_p.y);
+        float spacing = std::max(4.0f, brushSensitivity);
+        if (distanceSinceSpawn < spacing) return;
+        distanceSinceSpawn = 0;
+
+        int numDrips = (int)ofRandom(1, 3);
         for (int i = 0; i < numDrips; ++i) {
             DripParticle newDrip;
             newDrip.position = current_p + ofPoint(ofRandom(-5, 5), ofRandom(-5, 5));
@@ -151,36 +185,186 @@ public:
             newDrip.size = ofRandom(1, 3) * brushSensitivity;
             drips.push_back(newDrip);
         }
-
-        for (const auto& drip : drips) {
-            ofColor c = drip.color;
-            c.a = (unsigned char)ofMap(drip.lifetime, 0, drip.maxLifetime, 0, drip.color.a);
-            drawStamp(drip.position, drip.size, c);
-        }
     }
     string getName() override { return "Drip"; }
+
+private:
+    vector<DripParticle> drips;
+    ofFbo* canvasPtr = nullptr;
+    float distanceSinceSpawn = 0.0f;
+    float gravity = 0.1f;
 };
 
-class SquareBrush : public Brush {
+// --- Cascade ---------------------------------------------------------------
+// Classic Windows Solitaire win-screen finale, per the actual reference: a
+// DENSE train of many cards launched in extremely rapid succession, every
+// single one tracing the exact same repeating parabolic bounce path (only
+// offset in time) - that's what makes them overlap into one solid-looking
+// "ribbon" of shingled cards instead of reading as separate falling objects.
+// No rotation - cards stay upright throughout. The bounce holds a constant
+// height (no settling/decay); a card's life just ends when it travels off
+// the canvas. The "fan"/spread look in the reference comes from separate
+// streams (separate piles - here, separate drag dabs), NOT from randomizing
+// any one train's path, so there's deliberately zero per-card randomization
+// in trajectory.
+//
+// Modeled as a closed-form curve rather than physics: every card in a train
+// shares one origin, direction, speed, bounce amplitude, and period: its
+// position is a pure function of its own elapsed time since launch. Physics
+// integration (gravity + velocity, as the previous version did) can't
+// guarantee two cards trace an identical path - tiny per-frame float drift
+// compounds - and that identical-path property is exactly what the dense
+// overlapping "shingle" look depends on.
+struct CascadeCard {
+    ofVec2f origin, dir; // shared per-train launch point and unit travel direction
+    float speed;         // px/frame along dir - shared per train
+    float amplitude;     // bounce height in px - shared per train
+    float period;        // frames per bounce cycle - shared per train
+    float w, h;
+    ofColor color;
+    ofBlendMode blendMode = OF_BLENDMODE_ALPHA;
+    int startDelay = 0; // frames left before this card joins the train - tight stagger creates the overlap
+    int age = 0;         // frames since it actually started moving
+};
+
+class CascadeBrush : public Brush {
 public:
-    void setup() override {}
-    void update() override {}
-    void draw(ofFbo &canvas, ofPoint current_p, ofPoint prev_p, float speed, ofColor color, float brushSensitivity, float spatterSize, ofBlendMode blendMode) override {
-        ofSetColor(color);
+    void setup() override { distanceSinceSpawn = 0; }
 
-        float size = 10.0f * brushSensitivity;
-        ofPushMatrix();
-        ofTranslate(current_p);
+    void setCanvas(ofFbo* c) { canvasPtr = c; }
+    void setCanvasSize(float w, float h) { canvasW = w; canvasH = h; }
 
-        if (prev_p.x != 0 || prev_p.y != 0) {
-            float angle = atan2(current_p.y - prev_p.y, current_p.x - prev_p.x);
-            ofRotateRad(angle);
+    void update() override {
+        for (auto& c : cards) {
+            if (c.startDelay > 0) { c.startDelay--; continue; }
+            c.age++;
         }
-
-        ofDrawRectangle(-size/2, -size/2, size, size);
-        ofPopMatrix();
+        for (auto it = cards.begin(); it != cards.end(); ) {
+            if (it->startDelay <= 0 && isDone(*it)) {
+                bakeCard(*it);
+                it = cards.erase(it);
+            } else {
+                ++it;
+            }
+        }
     }
-    string getName() override { return "Square"; }
+
+    void draw(ofFbo &canvas, ofPoint current_p, ofPoint prev_p, float speed, ofColor color, float brushSensitivity, float spatterSize, ofBlendMode blendMode) override {
+        distanceSinceSpawn += ofDist(current_p.x, current_p.y, prev_p.x, prev_p.y);
+        float spacing = ofClamp(brushSensitivity * 4.0f, 15.0f, 100.0f);
+        if (distanceSinceSpawn < spacing) return;
+        distanceSinceSpawn = 0;
+
+        ofVec2f dir(current_p.x - prev_p.x, current_p.y - prev_p.y);
+        if (dir.length() < 0.001f) dir.set(1.0f, 0.0f);
+        dir.normalize();
+
+        // spatterSize controls how long/dense this train's wave is, not
+        // spread - every card below shares the exact same trajectory.
+        int trainSize = (int)ofClamp(20.0f + spatterSize * 2.0f, 20.0f, 60.0f);
+        float launchSpeed = ofClamp(brushSensitivity * 3.0f, 3.0f, 20.0f);
+        float amplitude = ofClamp(brushSensitivity * 20.0f, 10.0f, 120.0f);
+        float period = 20.0f; // frames per bounce cycle
+
+        ofVec2f origin(current_p.x, current_p.y);
+        float w = brushSensitivity * ofRandom(5.5f, 6.5f);
+
+        for (int i = 0; i < trainSize; i++) {
+            CascadeCard c;
+            c.origin = origin;
+            c.dir = dir;
+            c.speed = launchSpeed;
+            c.amplitude = amplitude;
+            c.period = period;
+            c.w = w;
+            c.h = w * 1.4f; // playing-card aspect ratio
+            c.color = color;
+            c.blendMode = blendMode;
+            c.startDelay = i * 2; // tight ~2-frame stagger -> dense overlapping shingle, not a spread-out train
+            cards.push_back(c);
+        }
+    }
+
+    // Drawn every frame while a card is still traveling; once it exits the
+    // canvas it gets baked into the persistent canvas and stops appearing here.
+    void drawOverlay(ofFbo& renderTarget) {
+        bool anyVisible = false;
+        for (auto& c : cards) if (c.startDelay <= 0) { anyVisible = true; break; }
+        if (!anyVisible) return;
+
+        renderTarget.begin();
+        drawLive();
+        renderTarget.end();
+    }
+
+    // Same as drawOverlay but issues the draw calls directly into whatever's
+    // currently bound, for callers that already have their own transform/FBO
+    // set up (e.g. AlchemyPlugin::drawPreview scaling into an arbitrary rect).
+    // Blend mode is only re-set when it actually changes between consecutive
+    // cards (the common case is every in-flight card sharing one mode).
+    void drawLive() {
+        bool blendSet = false;
+        ofBlendMode currentMode = OF_BLENDMODE_ALPHA;
+        for (auto& c : cards) {
+            if (c.startDelay > 0) continue;
+            if (!blendSet || c.blendMode != currentMode) {
+                ofEnableBlendMode(c.blendMode);
+                currentMode = c.blendMode;
+                blendSet = true;
+            }
+            drawCard(c);
+        }
+        if (blendSet) ofDisableBlendMode();
+    }
+
+    string getName() override { return "Cascade"; }
+
+private:
+    vector<CascadeCard> cards;
+    ofFbo* canvasPtr = nullptr;
+    float distanceSinceSpawn = 0.0f;
+    float canvasW = 1920.0f, canvasH = 1080.0f;
+    static constexpr int maxAge = 600; // ~10s @60fps safety valve
+
+    // Pure function of elapsed time - every card with the same origin/dir/
+    // speed/amplitude/period traces this exact curve, just time-shifted by
+    // its own startDelay/age. Bounce is a parabola (0 at each touch-down,
+    // peak at mid-bounce) applied perpendicular to the travel direction, so
+    // the train curves like a wavy tube along whatever angle you dragged.
+    ofVec2f cardPos(CascadeCard& c) {
+        float t = (float)c.age;
+        ofVec2f perp(-c.dir.y, c.dir.x);
+        float u = fmodf(t, c.period) / c.period;
+        float bounce = c.amplitude * 4.0f * u * (1.0f - u);
+        return c.origin + c.dir * (c.speed * t) - perp * bounce;
+    }
+
+    bool isDone(CascadeCard& c) {
+        if (c.age > maxAge) return true;
+        ofVec2f p = cardPos(c);
+        return p.x < -c.w || p.x > canvasW + c.w || p.y < -c.h || p.y > canvasH + c.h;
+    }
+
+    void drawCard(CascadeCard& c) {
+        // No rotation - the real cascade keeps cards upright the whole time.
+        ofVec2f p = cardPos(c);
+        ofSetColor(c.color);
+        ofDrawRectangle(p.x - c.w / 2.0f, p.y - c.h / 2.0f, c.w, c.h);
+        ofNoFill();
+        ofSetColor(255, 255, 255, c.color.a);
+        ofSetLineWidth(1.0f);
+        ofDrawRectangle(p.x - c.w / 2.0f, p.y - c.h / 2.0f, c.w, c.h);
+        ofFill();
+    }
+
+    void bakeCard(CascadeCard& c) {
+        if (!canvasPtr) return;
+        canvasPtr->begin();
+        ofEnableBlendMode(c.blendMode);
+        drawCard(c);
+        ofDisableBlendMode();
+        canvasPtr->end();
+    }
 };
 
 // --- Ribbon --------------------------------------------------------------
@@ -208,15 +392,49 @@ struct RibbonStrand {
     int age = 0;
 };
 
+// One in-progress drag stream: a small bundle of parallel strands (for visual
+// thickness) whose particle 0 is force-tracked to `headTarget` every frame
+// while the stroke is active. AlchemyPlugin drives the SAME brush instance
+// with up to 4 independent point streams per mouse event (main + up to 3
+// mirrors), so each stream needs its own bundle/head rather than one shared
+// brush-level target - otherwise mirrored strokes would stomp on each other.
+struct RibbonBundle {
+    vector<RibbonStrand> strands;
+    ofVec2f headTarget;
+    int framesSinceTouch = 0; // safety net: auto-release if nothing updates this bundle for a while (e.g. a missed mouseReleased)
+};
+
 class RibbonBrush : public Brush {
 public:
-    void setup() override { distanceSinceSpawn = 0; }
+    // Called on mousePressed - previous drag's bundles (if mouseReleased was
+    // somehow missed) are flushed into the free/settling list first so they
+    // don't linger stuck in head-anchored mode forever.
+    void setup() override {
+        releaseAllBundles();
+    }
 
     void setCanvas(ofFbo* c) { canvasPtr = c; }
 
-    void update() override {
-        for (auto& s : strands) stepPhysics(s);
+    void mouseReleased() override {
+        releaseAllBundles();
+    }
 
+    void update() override {
+        for (auto& b : activeBundles) {
+            b.framesSinceTouch++;
+            for (auto& s : b.strands) stepPhysics(s, &b.headTarget);
+        }
+        // If a bundle hasn't been fed a new head position in a while (e.g. the
+        // mouseReleased event never reached us), let it go free rather than
+        // leaving it pinned mid-air indefinitely.
+        for (auto it = activeBundles.begin(); it != activeBundles.end(); ) {
+            if (it->framesSinceTouch > 10) {
+                for (auto& s : it->strands) strands.push_back(s);
+                it = activeBundles.erase(it);
+            } else ++it;
+        }
+
+        for (auto& s : strands) stepPhysics(s, nullptr);
         for (auto it = strands.begin(); it != strands.end(); ) {
             if (isSettled(*it)) {
                 bakeStrand(*it);
@@ -230,68 +448,118 @@ public:
     void draw(ofFbo &canvas, ofPoint current_p, ofPoint prev_p, float speed, ofColor color, float brushSensitivity, float spatterSize, ofBlendMode blendMode) override {
         ofVec2f cur(current_p.x, current_p.y);
         ofVec2f prev(prev_p.x, prev_p.y);
-        distanceSinceSpawn += cur.distance(prev);
 
-        float spacing = ofClamp(brushSensitivity * 1.5f, 6.0f, 40.0f);
-        if (distanceSinceSpawn < spacing) return;
-        distanceSinceSpawn = 0;
-
-        ofVec2f dir = cur - prev;
-        if (dir.length() < 0.001f) dir.set(1, 0);
-        dir.normalize();
-        ofVec2f perp(-dir.y, dir.x);
-
-        int strandCount = (int)ofClamp(1 + spatterSize / 12.0f, 1.0f, 6.0f);
-        const int particlesPerStrand = 14;
-        const float segmentLength = 4.0f;
-
-        for (int i = 0; i < strandCount; i++) {
-            RibbonStrand s;
-            s.color = color;
-            s.blendMode = blendMode;
-
-            float jitter = ofRandom(-8.0f, 8.0f);
-            ofVec2f base = cur + perp * jitter;
-
-            for (int j = 0; j < particlesPerStrand; j++) {
-                RibbonParticle p;
-                p.pos = base - dir * (j * segmentLength);
-                p.oldPos = p.pos;
-                float taper = ofMap((float)j, 0, particlesPerStrand - 1, 1.0f, 0.15f);
-                p.radius = brushSensitivity * 2.0f * taper;
-                s.particles.push_back(p);
-            }
-            strands.push_back(s);
+        // Identify which drag stream this call belongs to by proximity to its
+        // last known head position - mirror streams land far apart spatially,
+        // so nearest-bundle matching disambiguates them without needing an
+        // explicit stream id threaded through the Brush interface.
+        RibbonBundle* bundle = nullptr;
+        float bestDist = 1e9f;
+        for (auto& b : activeBundles) {
+            float d = b.headTarget.distance(prev);
+            if (d < bestDist) { bestDist = d; bundle = &b; }
         }
+
+        if (!bundle || bestDist > 40.0f) {
+            activeBundles.push_back(RibbonBundle{});
+            bundle = &activeBundles.back();
+            bundle->headTarget = prev;
+
+            // Lay the strands down bunched at the start point. As the head
+            // gets dragged away frame by frame, the chain constraint pulls
+            // each one out into a trailing streamer behind the cursor - a
+            // live "flag rippling behind the mouse" that's visible throughout
+            // the drag, instead of the old design (a brand new short straight
+            // strand spawned every few pixels) where dozens of fresh spawns
+            // piled up and buried any visible settling motion until the drag
+            // stopped - which is what made it look paused/frozen until release.
+            int strandCount = (int)ofClamp(1 + spatterSize / 20.0f, 1.0f, 3.0f);
+            for (int i = 0; i < strandCount; i++) {
+                RibbonStrand s;
+                s.color = color;
+                s.blendMode = blendMode;
+                float jitter = ofRandom(-6.0f, 6.0f);
+                for (int j = 0; j < particlesPerStrand; j++) {
+                    RibbonParticle p;
+                    p.pos = prev + ofVec2f(jitter, 0.0f);
+                    p.oldPos = p.pos;
+                    float taper = ofMap((float)j, 0, particlesPerStrand - 1, 1.0f, 0.15f);
+                    // 6x, not 2x - at the default sensitivity (1.0) the old
+                    // scale gave a 2px-down-to-0.3px strand, which is close to
+                    // invisible with no anti-aliasing to soften the edges.
+                    // That's most of why it read as "just an instance" rather
+                    // than a visible ribbon strip.
+                    p.radius = brushSensitivity * 6.0f * taper;
+                    s.particles.push_back(p);
+                }
+                bundle->strands.push_back(s);
+            }
+        }
+
+        bundle->headTarget = cur;
+        bundle->framesSinceTouch = 0;
     }
 
     // Drawn every frame on top of the persisted canvas while a strand is
     // still animating; once settled it gets baked in and stops appearing here.
     void drawOverlay(ofFbo& renderTarget) {
-        if (strands.empty()) return;
+        if (activeBundles.empty() && strands.empty()) return;
         renderTarget.begin();
-        for (auto& s : strands) drawStrand(s);
+        drawLive();
         renderTarget.end();
+    }
+
+    // Same as drawOverlay but issues the draw calls directly into whatever's
+    // currently bound, for callers that already have their own transform/FBO
+    // set up (e.g. AlchemyPlugin::drawPreview scaling into an arbitrary rect).
+    void drawLive() {
+        for (auto& b : activeBundles) for (auto& s : b.strands) drawStrand(s);
+        for (auto& s : strands) drawStrand(s);
     }
 
     string getName() override { return "Ribbon"; }
 
 private:
-    vector<RibbonStrand> strands;
+    vector<RibbonBundle> activeBundles; // still being dragged - head force-tracked to the cursor
+    vector<RibbonStrand> strands;       // released - free to droop/settle, then bake
     ofFbo* canvasPtr = nullptr;
-    float distanceSinceSpawn = 0.0f;
+    static constexpr int particlesPerStrand = 14;
     static constexpr float gravity = 0.25f;
     static constexpr float friction = 0.94f;
     static constexpr float restLength = 4.0f;
     static constexpr int maxAge = 240; // ~4s @60fps safety valve so numerical noise can't stall a strand forever
 
-    void stepPhysics(RibbonStrand& s) {
+    void releaseAllBundles() {
+        // age was accumulating the entire time a strand was pinned to the
+        // cursor, not just after release - so any drag longer than ~4s
+        // (maxAge) meant the strand was already "expired" the instant you let
+        // go, skipping the droop/settle animation entirely and baking it
+        // instantly wherever it was. The timeout should only ever measure how
+        // long it's been free-falling, so it resets here at the moment of release.
+        for (auto& b : activeBundles) {
+            for (auto& s : b.strands) {
+                s.age = 0;
+                strands.push_back(s);
+            }
+        }
+        activeBundles.clear();
+    }
+
+    // headTarget != nullptr: particle 0 is force-pinned to it every frame
+    // (actively being dragged). headTarget == nullptr: fully free/settling.
+    void stepPhysics(RibbonStrand& s, ofVec2f* headTarget) {
         s.age++;
-        for (auto& p : s.particles) {
+        size_t startIdx = headTarget ? 1 : 0;
+        for (size_t i = startIdx; i < s.particles.size(); i++) {
+            RibbonParticle& p = s.particles[i];
             ofVec2f vel = (p.pos - p.oldPos) * friction;
             p.oldPos = p.pos;
             p.pos += vel;
             p.pos.y += gravity;
+        }
+        if (headTarget && !s.particles.empty()) {
+            s.particles[0].oldPos = s.particles[0].pos; // no inherited velocity once released
+            s.particles[0].pos = *headTarget;
         }
         // Chain-length constraint (keeps neighboring particles ~restLength
         // apart, like a rope) relaxed over a few iterations for stability.
@@ -304,7 +572,7 @@ private:
                 if (dist < 0.0001f) continue;
                 float diff = (dist - restLength) / dist;
                 ofVec2f correction = delta * diff * 0.5f;
-                if (i > 1) a.pos += correction; // leave the head free to be re-anchored by new spawns
+                if (i > 1) a.pos += correction; // never move particle 0 - it's the anchor (dragged or resting)
                 b.pos -= correction;
             }
         }
@@ -317,10 +585,17 @@ private:
         return maxVel < 0.05f;
     }
 
+    // Reused across calls instead of a local `ofMesh` per call - this is
+    // called every frame for every live/settling strand, and a fresh mesh
+    // means a fresh heap-allocated vertex/color buffer each time. Clearing
+    // and rebuilding the same buffer avoids that per-frame churn.
+    ofMesh scratchMesh;
+
     void drawStrand(RibbonStrand& s) {
         if (s.particles.size() < 2) return;
-        ofMesh mesh;
-        mesh.setMode(OF_PRIMITIVE_TRIANGLE_STRIP);
+        scratchMesh.clear();
+        scratchMesh.setMode(OF_PRIMITIVE_TRIANGLE_STRIP);
+        ofMesh& mesh = scratchMesh;
 
         size_t n = s.particles.size();
         for (size_t i = 0; i < n; i++) {

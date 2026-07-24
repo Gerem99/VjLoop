@@ -23,13 +23,20 @@ void AlchemyPlugin::setup(int width, int height) {
     availableBrushes.push_back(make_shared<SpeedBrush>());
     availableBrushes.push_back(make_shared<CalligraphicBrush>());
     availableBrushes.push_back(make_shared<DripBrush>());
-    availableBrushes.push_back(make_shared<SquareBrush>());
+    availableBrushes.push_back(make_shared<CascadeBrush>());
 
     if (!availableBrushes.empty()) {
         activeBrush = availableBrushes[brushSelector];
     }
     ribbonBrush = dynamic_pointer_cast<RibbonBrush>(availableBrushes[0]);
     if (ribbonBrush) ribbonBrush->setCanvas(&canvas);
+    cascadeBrush = dynamic_pointer_cast<CascadeBrush>(availableBrushes[7]);
+    if (cascadeBrush) {
+        cascadeBrush->setCanvas(&canvas);
+        cascadeBrush->setCanvasSize(canvasWidth, canvasHeight);
+    }
+    dripBrush = dynamic_pointer_cast<DripBrush>(availableBrushes[6]);
+    if (dripBrush) dripBrush->setCanvas(&canvas);
 
     params.setName("Alchemy Controls");
     params.add(active);
@@ -57,9 +64,12 @@ void AlchemyPlugin::update(InputManager& inputManager) {
         activeBrush = availableBrushes[selector];
         activeBrush->update();
     }
-    // Keep settling/baking ribbon strands even while another brush is selected,
-    // so switching tools mid-drape doesn't leave them frozen in mid-air.
+    // Keep settling/baking ribbon strands, cascade cards, and drips even while
+    // another brush is selected, so switching tools mid-animation doesn't
+    // leave them frozen in mid-air.
     if (ribbonBrush && activeBrush != ribbonBrush) ribbonBrush->update();
+    if (cascadeBrush && activeBrush != cascadeBrush) cascadeBrush->update();
+    if (dripBrush && activeBrush != dripBrush) dripBrush->update();
 }
 
 void AlchemyPlugin::draw(ofFbo& renderTarget, InputManager& inputManager) {
@@ -69,9 +79,10 @@ void AlchemyPlugin::draw(ofFbo& renderTarget, InputManager& inputManager) {
     canvas.draw(0, 0, renderTarget.getWidth(), renderTarget.getHeight());
     renderTarget.end();
 
-    // Ribbon strands still animating (not yet baked into the persistent
-    // canvas) are drawn live on top every frame.
+    // Ribbon strands / cascade cards still animating (not yet baked into the
+    // persistent canvas) are drawn live on top every frame.
     if (ribbonBrush) ribbonBrush->drawOverlay(renderTarget);
+    if (cascadeBrush) cascadeBrush->drawOverlay(renderTarget);
 }
 
 ofParameterGroup& AlchemyPlugin::getParameters() {
@@ -85,6 +96,19 @@ void AlchemyPlugin::drawPreview(float x, float y, float w, float h, InputManager
     ofSetColor(255);
     ofEnableAlphaBlending();
     canvas.draw(x, y, w, h);
+
+    // Live ribbon/cascade/drip animation, scaled from canvas-pixel space into
+    // whatever rect this preview is drawn at. Without this, the dedicated
+    // Alchemy drawing window (and the dashboard thumbnail) only ever showed
+    // the already-baked canvas - so drawing a ribbon looked like nothing was
+    // happening until it "popped in" on the master output once it settled.
+    ofPushMatrix();
+    ofTranslate(x, y);
+    ofScale(w / canvasWidth, h / canvasHeight);
+    if (ribbonBrush) ribbonBrush->drawLive();
+    if (cascadeBrush) cascadeBrush->drawLive();
+    ofPopMatrix();
+
     ofNoFill();
     ofSetColor(255, 0, 128, 200);
     ofDrawRectangle(x, y, w, h);
@@ -127,6 +151,14 @@ void AlchemyPlugin::mousePressed(int x, int y, int button) {
     if (activeBrush) activeBrush->setup();
 }
 
+void AlchemyPlugin::mouseReleased(int x, int y, int button) {
+    // Called unconditionally (not just on the active brush) so a ribbon
+    // strand still being dragged always lets go of the cursor even if the
+    // brush selector got changed mid-drag - it doesn't have to wait on
+    // RibbonBrush's own auto-release safety-net timeout.
+    if (ribbonBrush) ribbonBrush->mouseReleased();
+}
+
 void AlchemyPlugin::mouseDragged(int x, int y, int button) {
     float mx = ofMap(x, 0, ofGetCurrentWindow()->getWidth(), 0, canvasWidth);
     float my = ofMap(y, 0, ofGetCurrentWindow()->getHeight(), 0, canvasHeight);
@@ -148,9 +180,21 @@ void AlchemyPlugin::mouseDragged(int x, int y, int button) {
 
     // Sub-step fast drags so brushes stamp continuously instead of leaving
     // gaps between dabs when OS mouse-move events land several pixels apart.
+    // `speed` stays the real distance covered by this whole event (matching
+    // the original per-event semantics) - dividing it by `steps` would flatten
+    // it to a near-constant value regardless of actual drag speed, which is
+    // what made Pressure (size-by-speed) and Speed (brightness-by-speed)
+    // stop reacting to anything and look identical to Trace.
+    // Capped at 32: uncapped, a fast swipe (totalDist in the hundreds of px)
+    // at the default 2px spacing could hit 100+ sub-steps, each calling
+    // activeBrush->draw() up to 4x for mirrors - for Splatter's 40-circles-
+    // per-call that's thousands of immediate-mode draws from a single mouse
+    // event, which is what made the whole plugin feel sluggish on any brisk
+    // stroke. A few missed dabs on an extreme-speed swipe is a fine trade
+    // for not tanking the frame rate.
     float spacing = std::max(2.0f, brushSensitivity * 0.5f);
-    int steps = std::max(1, (int)(totalDist / spacing));
-    float speed = totalDist / steps;
+    int steps = ofClamp((int)(totalDist / spacing), 1, 32);
+    float speed = totalDist;
 
     // One begin/end + one blend-mode toggle for the whole event (main + up to
     // 3 mirrors, times however many sub-steps) instead of each brush->draw()
@@ -158,6 +202,14 @@ void AlchemyPlugin::mouseDragged(int x, int y, int button) {
     // No ofEnableSmoothing() here - the original Alchemy is unfiltered Java2D,
     // and matching its raw/jagged look means staying hard-edged, not anti-aliased.
     canvas.begin();
+    ofPushStyle();
+    // Every ofDrawCircle call re-tessellates a fresh polygon at the current
+    // circle resolution (default ~22 segments) - each dab is a real heap
+    // allocation + vertex build, not free. A lower-poly circle also reads as
+    // more "unfiltered lo-fi Java2D", not less, so this is a pure win here.
+    // ofPushStyle/ofPopStyle save and restore it, so this can't leak into any
+    // other plugin's circles.
+    ofSetCircleResolution(10);
     ofEnableBlendMode(mode);
 
     ofPoint prevMain = lastMousePoint_main;
@@ -190,6 +242,7 @@ void AlchemyPlugin::mouseDragged(int x, int y, int button) {
     }
 
     ofDisableBlendMode();
+    ofPopStyle();
     canvas.end();
 
     lastMousePoint_main = current_p;

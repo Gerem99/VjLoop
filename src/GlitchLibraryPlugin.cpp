@@ -453,9 +453,27 @@ void GlitchLibraryPlugin::update(InputManager& inputManager) {
         int offset = fboJpegOffset.get();
         if (offset < 600) offset = 600;
 
-        if (offset < (int)size) {
+        // The fixed 600-byte floor above is a guess, not an actual measurement
+        // of this JPEG's header size - quantization/Huffman table size varies
+        // with resolution and quality, and can exceed 600 bytes. Corrupting a
+        // byte inside those tables (rather than the entropy-coded scan data
+        // after them) desyncs the whole decode, which is what was blowing the
+        // frame out to solid white instead of the intended localized glitch
+        // blocks. Scan for the real Start-Of-Scan marker (0xFF 0xDA) and never
+        // corrupt anything before the scan data actually starts, regardless of
+        // what the offset slider is set to.
+        size_t safeOffset = (size_t)offset;
+        for (size_t i = 2; i + 3 < size; i++) {
+            if ((unsigned char)data[i] == 0xFF && (unsigned char)data[i + 1] == 0xDA) {
+                int segLen = ((unsigned char)data[i + 2] << 8) | (unsigned char)data[i + 3];
+                safeOffset = std::max(safeOffset, i + 2 + (size_t)segLen);
+                break;
+            }
+        }
+
+        if (safeOffset < size) {
             float prob = fboJpegCorruption.get();
-            for (size_t i = offset; i < size - 2; i++) {
+            for (size_t i = safeOffset; i < size - 2; i++) {
                 if (ofRandom(1.0f) < prob) {
                     data[i] = (char)ofRandom(0, 256);
                 }

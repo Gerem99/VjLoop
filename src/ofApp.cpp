@@ -536,6 +536,15 @@ void ofApp::mouseReleased(int x, int y, int button) {
 
     if (drawingWindow && ofGetCurrentWindow() == drawingWindow) {
         drawingWindow->makeCurrent();
+        // Matches mousePressed/mouseDragged: dispatch straight to Alchemy
+        // regardless of its "Active" toggle, since that's the only plugin
+        // this window ever draws into. Without this early return it fell
+        // through to the generic `if (p->active)`-gated loop below, so a
+        // ribbon strand being dragged with Alchemy inactive would never see
+        // its mouseReleased and stay pinned to the cursor forever (bar the
+        // brush's own auto-release timeout).
+        for (auto& p : plugins) if (p->name == "Alchemy") p->mouseReleased(x, y, button);
+        return;
     }
     if (engineMode == 1) {
         if (liveConsole.active) return;

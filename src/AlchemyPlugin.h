@@ -18,6 +18,7 @@ public:
     void keyPressed(int key) override;
     void mousePressed(int x, int y, int button) override;
     void mouseDragged(int x, int y, int button) override;
+    void mouseReleased(int x, int y, int button) override;
 
 protected:
     ofFbo canvas;
@@ -41,4 +42,6 @@ protected:
     shared_ptr<Brush> activeBrush;
     vector<shared_ptr<Brush>> availableBrushes;
     shared_ptr<RibbonBrush> ribbonBrush; // kept alive/ticked even when not the active brush so strands finish settling
+    shared_ptr<CascadeBrush> cascadeBrush; // same deal - cards keep tumbling/bouncing even if you switch brushes
+    shared_ptr<DripBrush> dripBrush; // same deal - drips keep falling/fading even if you switch brushes
 };
