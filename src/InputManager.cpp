@@ -35,15 +35,21 @@ void InputManager::update() {
     
     if (syphonToggle) {
         auto& servers = syphonDir.getServerList();
-        if (!servers.empty()) {
+        bool hasServer = !servers.empty();
+        if (hasServer) {
             int idx = ofClamp(syphonServerIndex, 0, servers.size() - 1);
             syphonClient.set(servers[idx]);
         }
-        
-        syphonFbo.begin();
-        ofClear(0, 0, 0, 255);
-        syphonClient.draw(0, 0, syphonFbo.getWidth(), syphonFbo.getHeight());
-        syphonFbo.end();
+
+        // Drawing an ofxSyphonClient that was never set() logs a "not setup"
+        // error every frame and never produces a frame anyway - skip it
+        // until an actual server is available.
+        if (hasServer) {
+            syphonFbo.begin();
+            ofClear(0, 0, 0, 255);
+            syphonClient.draw(0, 0, syphonFbo.getWidth(), syphonFbo.getHeight());
+            syphonFbo.end();
+        }
     }
 
     if (videoToggle && videoPlayer.isLoaded()) {

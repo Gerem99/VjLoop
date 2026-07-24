@@ -137,6 +137,19 @@ void LiveDatamoshPlugin::processDatamosh(ofTexture& sourceA, ofTexture& sourceB)
     int procW = canvasWidth / scale;
     int procH = canvasHeight / scale;
 
+    // ofxCv::FlowFarneback reuses its internal flow matrix as a seed
+    // (OPTFLOW_USE_INITIAL_FLOW) once it has flow data. If the processing
+    // resolution changes (Processing Scale slider moved live) that seed no
+    // longer matches the new frame size and calcOpticalFlowFarneback throws,
+    // taking down the whole app - so drop all size-dependent state first.
+    if (procW != lastProcW || procH != lastProcH) {
+        flow.resetFlow();
+        prevFrame = cv::Mat();
+        accumulatedMat = cv::Mat();
+        lastProcW = procW;
+        lastProcH = procH;
+    }
+
     if (hasA) sourceA.readToPixels(pixA);
     if (hasB) sourceB.readToPixels(pixB);
 
@@ -198,31 +211,43 @@ void LiveDatamoshPlugin::processDatamosh(ofTexture& sourceA, ofTexture& sourceB)
         if (doPixelSort) pixelSort(currentFrame);
 
         if (doMosh) {
-            if (!prevFrame.empty() && prevFrame.size() == currentFrame.size()) {
-                cv::Mat greyPrev, greyCurr;
-                cv::cvtColor(prevFrame, greyPrev, cv::COLOR_RGB2GRAY);
-                cv::cvtColor(currentFrame, greyCurr, cv::COLOR_RGB2GRAY);
-                flow.calcOpticalFlow(greyPrev, greyCurr);
-                cv::Mat flowMat = flow.getFlow();
-                
-                if (!flowMat.empty() && flowMat.size() == currentFrame.size()) {
-                    cv::Mat mapX(currentFrame.size(), CV_32F), mapY(currentFrame.size(), CV_32F);
-                    float force = moshStrength;
-                    for (int y = 0; y < mapX.rows; y++) {
-                        for (int x = 0; x < mapX.cols; x++) {
-                            cv::Vec2f f = flowMat.at<cv::Vec2f>(y, x);
-                            mapX.at<float>(y, x) = (float)x - f[0] * force;
-                            mapY.at<float>(y, x) = (float)y - f[1] * force;
+            bool moshed = false;
+            try {
+                if (!prevFrame.empty() && prevFrame.size() == currentFrame.size()) {
+                    cv::Mat greyPrev, greyCurr;
+                    cv::cvtColor(prevFrame, greyPrev, cv::COLOR_RGB2GRAY);
+                    cv::cvtColor(currentFrame, greyCurr, cv::COLOR_RGB2GRAY);
+                    flow.calcOpticalFlow(greyPrev, greyCurr);
+                    cv::Mat flowMat = flow.getFlow();
+
+                    if (!flowMat.empty() && flowMat.size() == currentFrame.size()) {
+                        cv::Mat mapX(currentFrame.size(), CV_32F), mapY(currentFrame.size(), CV_32F);
+                        float force = moshStrength;
+                        for (int y = 0; y < mapX.rows; y++) {
+                            for (int x = 0; x < mapX.cols; x++) {
+                                cv::Vec2f f = flowMat.at<cv::Vec2f>(y, x);
+                                mapX.at<float>(y, x) = (float)x - f[0] * force;
+                                mapY.at<float>(y, x) = (float)y - f[1] * force;
+                            }
+                        }
+                        cv::Mat warped;
+                        if (accumulatedMat.size() == mapX.size() && accumulatedMat.type() == currentFrame.type()) {
+                            cv::remap(accumulatedMat, warped, mapX, mapY, cv::INTER_LINEAR);
+                            float fb = feedback;
+                            cv::addWeighted(warped, fb, currentFrame, 1.0 - fb, 0, accumulatedMat);
+                            moshed = true;
                         }
                     }
-                    cv::Mat warped;
-                    if (accumulatedMat.size() == mapX.size() && accumulatedMat.type() == currentFrame.type()) {
-                        cv::remap(accumulatedMat, warped, mapX, mapY, cv::INTER_LINEAR);
-                        float fb = feedback;
-                        cv::addWeighted(warped, fb, currentFrame, 1.0 - fb, 0, accumulatedMat);
-                    } else currentFrame.copyTo(accumulatedMat);
-                } else currentFrame.copyTo(accumulatedMat);
-            } else currentFrame.copyTo(accumulatedMat);
+                }
+            } catch (const cv::Exception& e) {
+                // Never let an optical-flow edge case (e.g. a resolution change
+                // slipping through) take down the whole show - drop this frame
+                // and let the size-change reset above resynchronize on the next one.
+                ofLogError("LiveDatamoshPlugin") << "Optical flow failed, resetting: " << e.what();
+                flow.resetFlow();
+                moshed = false;
+            }
+            if (!moshed) currentFrame.copyTo(accumulatedMat);
         } else currentFrame.copyTo(accumulatedMat);
 
         currentFrame.copyTo(prevFrame);

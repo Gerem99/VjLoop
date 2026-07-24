@@ -28,6 +28,8 @@ void AlchemyPlugin::setup(int width, int height) {
     if (!availableBrushes.empty()) {
         activeBrush = availableBrushes[brushSelector];
     }
+    ribbonBrush = dynamic_pointer_cast<RibbonBrush>(availableBrushes[0]);
+    if (ribbonBrush) ribbonBrush->setCanvas(&canvas);
 
     params.setName("Alchemy Controls");
     params.add(active);
@@ -55,6 +57,9 @@ void AlchemyPlugin::update(InputManager& inputManager) {
         activeBrush = availableBrushes[selector];
         activeBrush->update();
     }
+    // Keep settling/baking ribbon strands even while another brush is selected,
+    // so switching tools mid-drape doesn't leave them frozen in mid-air.
+    if (ribbonBrush && activeBrush != ribbonBrush) ribbonBrush->update();
 }
 
 void AlchemyPlugin::draw(ofFbo& renderTarget, InputManager& inputManager) {
@@ -63,6 +68,10 @@ void AlchemyPlugin::draw(ofFbo& renderTarget, InputManager& inputManager) {
     ofSetColor(255);
     canvas.draw(0, 0, renderTarget.getWidth(), renderTarget.getHeight());
     renderTarget.end();
+
+    // Ribbon strands still animating (not yet baked into the persistent
+    // canvas) are drawn live on top every frame.
+    if (ribbonBrush) ribbonBrush->drawOverlay(renderTarget);
 }
 
 ofParameterGroup& AlchemyPlugin::getParameters() {
@@ -122,39 +131,69 @@ void AlchemyPlugin::mouseDragged(int x, int y, int button) {
     float mx = ofMap(x, 0, ofGetCurrentWindow()->getWidth(), 0, canvasWidth);
     float my = ofMap(y, 0, ofGetCurrentWindow()->getHeight(), 0, canvasHeight);
     ofPoint current_p(mx, my);
-    
-    float speed = ofDist(lastMousePoint_main.x, lastMousePoint_main.y, current_p.x, current_p.y);
+
+    float totalDist = ofDist(lastMousePoint_main.x, lastMousePoint_main.y, current_p.x, current_p.y);
     ofColor c = colorPicker;
     if (doCycleColor) c.setHsb(hueValue, 255, 255);
     c.a = alphaSlider;
-    
+
     ofBlendMode mode = OF_BLENDMODE_ALPHA;
     switch(blendModeSelector) {
         case 1: mode = OF_BLENDMODE_MULTIPLY; break;
-        case 2: mode = OF_BLENDMODE_SCREEN; break; 
+        case 2: mode = OF_BLENDMODE_SCREEN; break;
         case 3: mode = OF_BLENDMODE_ADD; break;
     }
 
-    if (activeBrush) {
-        activeBrush->draw(canvas, current_p, lastMousePoint_main, speed, c, brushSensitivity, spatterSize, mode);
-        lastMousePoint_main = current_p;
+    if (!activeBrush) return;
 
-        if(doMirrorH) {
-            ofPoint mirrorH_p(canvasWidth - mx, my);
-            activeBrush->draw(canvas, mirrorH_p, lastMousePoint_mirrorH, speed, c, brushSensitivity, spatterSize, mode);
-            lastMousePoint_mirrorH = mirrorH_p;
+    // Sub-step fast drags so brushes stamp continuously instead of leaving
+    // gaps between dabs when OS mouse-move events land several pixels apart.
+    float spacing = std::max(2.0f, brushSensitivity * 0.5f);
+    int steps = std::max(1, (int)(totalDist / spacing));
+    float speed = totalDist / steps;
+
+    // One begin/end + one blend-mode toggle for the whole event (main + up to
+    // 3 mirrors, times however many sub-steps) instead of each brush->draw()
+    // call opening/closing the FBO and blend state on its own.
+    // No ofEnableSmoothing() here - the original Alchemy is unfiltered Java2D,
+    // and matching its raw/jagged look means staying hard-edged, not anti-aliased.
+    canvas.begin();
+    ofEnableBlendMode(mode);
+
+    ofPoint prevMain = lastMousePoint_main;
+    ofPoint prevH = lastMousePoint_mirrorH;
+    ofPoint prevV = lastMousePoint_mirrorV;
+    ofPoint prevHV = lastMousePoint_mirrorHV;
+
+    for (int i = 1; i <= steps; i++) {
+        float t = (float)i / (float)steps;
+        ofPoint p = lastMousePoint_main * (1.0f - t) + current_p * t;
+
+        activeBrush->draw(canvas, p, prevMain, speed, c, brushSensitivity, spatterSize, mode);
+        prevMain = p;
+
+        if (doMirrorH) {
+            ofPoint mh(canvasWidth - p.x, p.y);
+            activeBrush->draw(canvas, mh, prevH, speed, c, brushSensitivity, spatterSize, mode);
+            prevH = mh;
         }
-
-        if(doMirrorV) {
-            ofPoint mirrorV_p(mx, canvasHeight - my);
-            activeBrush->draw(canvas, mirrorV_p, lastMousePoint_mirrorV, speed, c, brushSensitivity, spatterSize, mode);
-            lastMousePoint_mirrorV = mirrorV_p;
+        if (doMirrorV) {
+            ofPoint mv(p.x, canvasHeight - p.y);
+            activeBrush->draw(canvas, mv, prevV, speed, c, brushSensitivity, spatterSize, mode);
+            prevV = mv;
         }
-
-        if(doMirrorH && doMirrorV) {
-            ofPoint mirrorHV_p(canvasWidth - mx, canvasHeight - my);
-            activeBrush->draw(canvas, mirrorHV_p, lastMousePoint_mirrorHV, speed, c, brushSensitivity, spatterSize, mode);
-            lastMousePoint_mirrorHV = mirrorHV_p;
+        if (doMirrorH && doMirrorV) {
+            ofPoint mhv(canvasWidth - p.x, canvasHeight - p.y);
+            activeBrush->draw(canvas, mhv, prevHV, speed, c, brushSensitivity, spatterSize, mode);
+            prevHV = mhv;
         }
     }
+
+    ofDisableBlendMode();
+    canvas.end();
+
+    lastMousePoint_main = current_p;
+    lastMousePoint_mirrorH = prevH;
+    lastMousePoint_mirrorV = prevV;
+    lastMousePoint_mirrorHV = prevHV;
 }

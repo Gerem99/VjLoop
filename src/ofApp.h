@@ -14,6 +14,7 @@
 #include "NodeGraph.h"
 #include "LiveConsole.h"
 #include "NodeGui.h"
+#include "HelpOverlay.h"
 #include <vector>
 #include <memory>
 
@@ -30,6 +31,7 @@ public:
     void mouseReleased(int x, int y, int button);
     void mouseEntered(int x, int y);
     void mouseExited(int x, int y);
+    void mouseScrolled(int x, int y, float scrollX, float scrollY);
     void windowResized(int w, int h);
     void dragEvent(ofDragInfo dragInfo);
     void gotMessage(ofMessage msg);
@@ -59,6 +61,14 @@ private:
     
     // Main UI
     ofxPanel pluginGui; // Dynamic panel for selected plugin
+    static constexpr float kPluginGuiViewportHeight = 480.0f; // clip long panels instead of letting them spill off-screen
+    static constexpr float kPluginGuiScrollbarWidth = 6.0f;
+    float pluginGuiScroll = 0.0f;
+    bool draggingPluginGuiScrollbar = false;
+    float pluginGuiScrollbarGrabDy = 0.0f;
+    void drawPluginGui();
+    ofRectangle getPluginGuiScrollbarTrack() const;
+    ofRectangle getPluginGuiScrollbarThumb(const ofRectangle& track, float contentHeight) const;
     ofRectangle previewRect{1080.0f, 590.0f, 500.0f, 281.0f};
     ofRectangle previousPreviewRect;
     bool previewFullscreen = false;
@@ -71,6 +81,7 @@ private:
     NodeGraph nodeGraph;
     LiveConsole liveConsole;
     NodeGui nodeGui;
+    HelpOverlay helpOverlay;
     int engineMode = 0; // 0: Plugins, 1: Node Graph
     
     void setupNodeGraph();

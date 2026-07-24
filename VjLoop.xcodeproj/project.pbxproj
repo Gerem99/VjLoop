@@ -553,6 +553,10 @@
 			"fileRef": "B3FC0C63-DCED-4586-9D64-6FA8742AA9AF",
 			"isa": "PBXBuildFile"
 		},
+		"8812EA81-99C9-4847-921F-068157FE8E1E": {
+			"fileRef": "3867B91D-6F3C-489D-8A1E-4CF7AAF17A9E",
+			"isa": "PBXBuildFile"
+		},
 		"0E35FCE6-E13F-4964-8F67-9921C9981270": {
 			"fileEncoding": "4",
 			"isa": "PBXFileReference",
@@ -7754,6 +7758,20 @@
 			"name": "AlchemyPlugin.cpp",
 			"sourceTree": "<group>"
 		},
+		"8044835F-E7B7-4325-A085-0106BAB00BB1": {
+			"fileEncoding": "4",
+			"isa": "PBXFileReference",
+			"lastKnownFileType": "sourcecode.cpp.h",
+			"name": "HelpOverlay.h",
+			"sourceTree": "<group>"
+		},
+		"3867B91D-6F3C-489D-8A1E-4CF7AAF17A9E": {
+			"fileEncoding": "4",
+			"isa": "PBXFileReference",
+			"lastKnownFileType": "sourcecode.cpp.cpp",
+			"name": "HelpOverlay.cpp",
+			"sourceTree": "<group>"
+		},
 		"B41DE09F-DDF0-497F-99A9-3E66C6106280": {
 			"fileEncoding": "4",
 			"isa": "PBXFileReference",
@@ -9967,6 +9985,7 @@
 				"E4B69E210A3A1BDC003C02F2",
 				"608089C9-D1F6-45F6-9ED2-4740860A1D20",
 				"0E0B3733-F4D0-4861-9B16-2C9ADBF44E4C",
+				"8812EA81-99C9-4847-921F-068157FE8E1E",
 				"A5D8BE61-ED43-4D6A-B3DA-7746B6448DE2",
 				"CC183463-5562-4464-8AC5-406FD0B83505",
 				"7C2B37B9-9ADE-4BA8-9053-7A134E8C073B",
@@ -10438,6 +10457,8 @@
 				"25700A26-2ADB-445F-B14A-8BCFC518D2E5",
 				"B3FC0C63-DCED-4586-9D64-6FA8742AA9AF",
 				"243A028E-D800-4E20-A291-BA68AC07891C",
+				"3867B91D-6F3C-489D-8A1E-4CF7AAF17A9E",
+				"8044835F-E7B7-4325-A085-0106BAB00BB1",
 				"FA1D8DA3-C45C-44C1-A8D8-FA90DE8E7BCC",
 				"FE778AFE-EDE5-47F9-B74E-0D472F6CF64B",
 				"DC9BB600-CC69-4032-B147-EA58EEF933EE",

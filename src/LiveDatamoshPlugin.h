@@ -78,4 +78,5 @@ protected:
     void onFilePathBTriggered();
 
     int canvasWidth, canvasHeight;
+    int lastProcW = 0, lastProcH = 0; // detect processingScale changes so the optical flow buffer can be reset before it mismatches
 };

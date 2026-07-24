@@ -38,7 +38,8 @@ void ofApp::setup() {
 
     systemManager.setup();
     systemManager.globalClear.addListener(this, &ofApp::onGlobalClear);
-    
+    helpOverlay.setup();
+
     selectedPluginIndex = -1;
     setupNodeGraph();
     bInitialized = true;
@@ -251,7 +252,7 @@ void ofApp::draw() {
     if (engineMode == 0) {
         systemManager.drawGui();
         if (selectedPluginIndex != -1) {
-            pluginGui.draw();
+            drawPluginGui();
         }
 
         inputManager.drawGui();
@@ -316,6 +317,9 @@ void ofApp::draw() {
         // Draw Live Code Console Overlay
         liveConsole.draw();
     }
+
+    // Floating shortcuts reference (F1) - always on top, in either mode.
+    helpOverlay.draw();
 }
 
 void ofApp::onGlobalClear() {
@@ -329,11 +333,16 @@ void ofApp::keyPressed(int key) {
     }
 
     // Global Hotkeys (Intercepted before typing)
+    if (key == OF_KEY_F1) {
+        helpOverlay.active = !helpOverlay.active;
+        return;
+    }
+
     if (key == '`' || key == '~') {
         liveConsole.active = !liveConsole.active;
         return;
     }
-    
+
     if (key == '\\') {
         engineMode = (engineMode == 0) ? 1 : 0;
         return;
@@ -378,6 +387,17 @@ void ofApp::keyReleased(int key) {
 void ofApp::mouseMoved(int x, int y) {}
 
 void ofApp::mouseDragged(int x, int y, int button) {
+    if (draggingPluginGuiScrollbar) {
+        float contentHeight = pluginGui.getHeight();
+        ofRectangle track = getPluginGuiScrollbarTrack();
+        ofRectangle thumb = getPluginGuiScrollbarThumb(track, contentHeight);
+        float maxScroll = std::max(0.0f, contentHeight - kPluginGuiViewportHeight);
+        float travel = std::max(1.0f, track.height - thumb.height);
+        float thumbY = ofClamp(y - pluginGuiScrollbarGrabDy, track.y, track.y + travel);
+        pluginGuiScroll = maxScroll * ((thumbY - track.y) / travel);
+        return;
+    }
+
     if (resizingPreview) {
         // Drag freely, but keep the box locked to the final output's aspect ratio.
         float aspect = masterFbo.getWidth() / masterFbo.getHeight();
@@ -444,6 +464,18 @@ void ofApp::mousePressed(int x, int y, int button) {
         return;
     }
 
+    if (engineMode == 0 && selectedPluginIndex != -1) {
+        float contentHeight = pluginGui.getHeight();
+        if (contentHeight > kPluginGuiViewportHeight) {
+            ofRectangle thumb = getPluginGuiScrollbarThumb(getPluginGuiScrollbarTrack(), contentHeight);
+            if (thumb.inside(x, y)) {
+                draggingPluginGuiScrollbar = true;
+                pluginGuiScrollbarGrabDy = y - thumb.y;
+                return;
+            }
+        }
+    }
+
     if (engineMode == 1) {
         if (liveConsole.active) return;
         nodeGui.mousePressed(x, y, button);
@@ -491,6 +523,11 @@ void ofApp::mousePressed(int x, int y, int button) {
 }
 
 void ofApp::mouseReleased(int x, int y, int button) {
+    if (draggingPluginGuiScrollbar) {
+        draggingPluginGuiScrollbar = false;
+        return;
+    }
+
     if (draggingPreview || resizingPreview) {
         draggingPreview = false;
         resizingPreview = false;
@@ -512,6 +549,18 @@ void ofApp::mouseEntered(int x, int y) {}
 
 void ofApp::mouseExited(int x, int y) {}
 
+void ofApp::mouseScrolled(int x, int y, float scrollX, float scrollY) {
+    if (engineMode != 0 || selectedPluginIndex == -1) return;
+    float contentHeight = pluginGui.getHeight();
+    if (contentHeight <= kPluginGuiViewportHeight) return;
+
+    ofRectangle viewport(20.0f, 80.0f, pluginGui.getWidth(), kPluginGuiViewportHeight);
+    if (!viewport.inside(x, y)) return;
+
+    float maxScroll = contentHeight - kPluginGuiViewportHeight;
+    pluginGuiScroll = ofClamp(pluginGuiScroll - scrollY * 20.0f, 0.0f, maxScroll);
+}
+
 void ofApp::windowResized(int w, int h) {}
 
 void ofApp::gotMessage(ofMessage msg) {}
@@ -523,5 +572,64 @@ void ofApp::updatePluginGui() {
         pluginGui.clear();
         pluginGui.setup(plugins[selectedPluginIndex]->name, "settings_" + plugins[selectedPluginIndex]->name + ".xml", 20, 80);
         pluginGui.add(plugins[selectedPluginIndex]->getParameters());
+        pluginGuiScroll = 0.0f;
+    }
+}
+
+// Track sits just right of the panel, spanning the clipped viewport height.
+ofRectangle ofApp::getPluginGuiScrollbarTrack() const {
+    return ofRectangle(20.0f + pluginGui.getWidth() + 4.0f, 80.0f, kPluginGuiScrollbarWidth, kPluginGuiViewportHeight);
+}
+
+ofRectangle ofApp::getPluginGuiScrollbarThumb(const ofRectangle& track, float contentHeight) const {
+    float visibleRatio = ofClamp(track.height / contentHeight, 0.0f, 1.0f);
+    float thumbHeight = std::max(20.0f, track.height * visibleRatio);
+    float maxScroll = std::max(0.0f, contentHeight - track.height);
+    float thumbY = track.y;
+    if (maxScroll > 0.0f) {
+        thumbY += (pluginGuiScroll / maxScroll) * (track.height - thumbHeight);
+    }
+    return ofRectangle(track.x, thumbY, track.width, thumbHeight);
+}
+
+// Long plugin panels (e.g. GlitchLibrary's 40+ params) would otherwise spill
+// past the bottom of the window or under the master preview / plugin dock.
+// Clip drawing to a fixed-height viewport and offer a basic scrollbar instead.
+void ofApp::drawPluginGui() {
+    float contentHeight = pluginGui.getHeight();
+    float maxScroll = std::max(0.0f, contentHeight - kPluginGuiViewportHeight);
+    pluginGuiScroll = ofClamp(pluginGuiScroll, 0.0f, maxScroll);
+
+    pluginGui.setPosition(20.0f, 80.0f - pluginGuiScroll);
+
+    bool needsClip = contentHeight > kPluginGuiViewportHeight;
+    if (needsClip) {
+        ofRectangle nativeViewport = ofGetCurrentViewport();
+        float scaleX = nativeViewport.width / ofGetWidth();
+        float scaleY = nativeViewport.height / ofGetHeight();
+
+        float clipX = nativeViewport.x + 20.0f * scaleX;
+        float clipY = nativeViewport.y + (ofGetHeight() - (80.0f + kPluginGuiViewportHeight)) * scaleY;
+        float clipW = pluginGui.getWidth() * scaleX;
+        float clipH = kPluginGuiViewportHeight * scaleY;
+
+        glEnable(GL_SCISSOR_TEST);
+        glScissor((GLint)clipX, (GLint)clipY, (GLsizei)std::max(0.0f, clipW), (GLsizei)std::max(0.0f, clipH));
+    }
+
+    pluginGui.draw();
+
+    if (needsClip) {
+        glDisable(GL_SCISSOR_TEST);
+
+        ofRectangle track = getPluginGuiScrollbarTrack();
+        ofRectangle thumb = getPluginGuiScrollbarThumb(track, contentHeight);
+        ofPushStyle();
+        ofFill();
+        ofSetColor(255, 255, 255, 40);
+        ofDrawRectangle(track);
+        ofSetColor(255, 0, 128, 220);
+        ofDrawRectangle(thumb);
+        ofPopStyle();
     }
 }

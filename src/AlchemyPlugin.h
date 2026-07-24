@@ -40,4 +40,5 @@ protected:
     
     shared_ptr<Brush> activeBrush;
     vector<shared_ptr<Brush>> availableBrushes;
+    shared_ptr<RibbonBrush> ribbonBrush; // kept alive/ticked even when not the active brush so strands finish settling
 };
