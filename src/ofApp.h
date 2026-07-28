@@ -7,6 +7,7 @@
 #include "GlitchLibraryPlugin.h"
 #include "LiveDatamoshPlugin.h"
 #include "AlchemyPlugin.h"
+#include "AlchemyV2Plugin.h"
 #include "RuttEtraPlugin.h"
 #include "TextGeneratorPlugin.h"
 #include "InputManager.h"

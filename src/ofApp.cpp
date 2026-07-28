@@ -28,7 +28,7 @@ void ofApp::setup() {
     // Initialize Plugins
     plugins.push_back(std::make_shared<GlitchLibraryPlugin>());
     plugins.push_back(std::make_shared<LiveDatamoshPlugin>());
-    plugins.push_back(std::make_shared<AlchemyPlugin>());
+    plugins.push_back(std::make_shared<AlchemyV2Plugin>());
     plugins.push_back(std::make_shared<RuttEtraPlugin>());
     plugins.push_back(std::make_shared<TextGeneratorPlugin>());
 
@@ -384,7 +384,18 @@ void ofApp::keyReleased(int key) {
     }
 }
 
-void ofApp::mouseMoved(int x, int y) {}
+void ofApp::mouseMoved(int x, int y) {
+    // Hover events feed the vector Alchemy engine's hover-driven affects
+    // (Random, Smooth, Repeat) and Inverse Shapes' mouse-up drawing.
+    if (drawingWindow && ofGetCurrentWindow() == drawingWindow) {
+        drawingWindow->makeCurrent();
+        for (auto& p : plugins) if (p->name == "Alchemy") p->mouseMoved(x, y);
+        return;
+    }
+    if (engineMode == 0) {
+        for (auto& p : plugins) if (p->active) p->mouseMoved(x, y);
+    }
+}
 
 void ofApp::mouseDragged(int x, int y, int button) {
     if (draggingPluginGuiScrollbar) {

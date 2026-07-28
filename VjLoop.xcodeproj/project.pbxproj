@@ -9843,7 +9843,7 @@
 			"files": [],
 			"inputPaths": [],
 			"isa": "PBXShellScriptBuildPhase",
-			"name": "Run Script — Compile OF",
+			"name": "Run Script \u2014 Compile OF",
 			"outputPaths": [],
 			"runOnlyForDeploymentPostprocessing": "0",
 			"shellPath": "/bin/sh",
@@ -10043,7 +10043,9 @@
 				"CED11B48-68A3-485F-8D44-978679CF264B",
 				"1A4F6A45-102F-447D-8879-7709805DD85C",
 				"41FB5CE4-FD60-4BEF-9479-6AC9210C8007",
-				"779BD646-D74C-40AA-97CF-2A83782082D7"
+				"779BD646-D74C-40AA-97CF-2A83782082D7",
+				"581481E7-47F0-4D40-ADC4-C75CC5B730CC",
+				"702189A5-7759-404F-8F59-CA5CB0ECDBEF"
 			],
 			"isa": "PBXSourcesBuildPhase",
 			"runOnlyForDeploymentPostprocessing": "0"
@@ -11206,7 +11208,16 @@
 				"ABDD2653-129A-4E33-A59F-F555512D8AC2",
 				"A8DDF0EB-95D1-4593-9CA1-2361EAEAD653",
 				"FE99C9DE-ED00-4B71-831B-E1D1CDF8E7FC",
-				"BDD727AB-075C-484E-8B5E-C0CB4A6B75DC"
+				"BDD727AB-075C-484E-8B5E-C0CB4A6B75DC",
+				"2E018C11-D96C-4EB7-8438-A57FF8C383CF",
+				"516FD7D6-BC5B-45D1-A716-4E25263610C3",
+				"6F99930C-217D-4116-9B8A-420444CAE89F",
+				"5F7E288A-8ABA-4CAF-95C8-BC80D36A6D32",
+				"A5123D5E-7ACC-4F2D-8578-C5625ABAF787",
+				"2EC20D74-C2AA-4BE6-8B05-A6F054E73516",
+				"60526047-5BB4-4F4A-92B9-662CBD2C084A",
+				"7D691CBB-437D-4262-850D-687537753D24",
+				"6E17E9CD-C2C4-423C-BB4C-D40687C3C756"
 			],
 			"isa": "PBXGroup",
 			"name": "src",
@@ -11530,6 +11541,77 @@
 			"lastKnownFileType": "sourcecode.cpp.h",
 			"name": "ts_perf.hpp",
 			"sourceTree": "<group>"
+		},
+		"2E018C11-D96C-4EB7-8438-A57FF8C383CF": {
+			"fileEncoding": "4",
+			"isa": "PBXFileReference",
+			"lastKnownFileType": "sourcecode.cpp.h",
+			"name": "AlcShape.h",
+			"sourceTree": "<group>"
+		},
+		"516FD7D6-BC5B-45D1-A716-4E25263610C3": {
+			"fileEncoding": "4",
+			"isa": "PBXFileReference",
+			"lastKnownFileType": "sourcecode.cpp.cpp",
+			"name": "AlcShape.cpp",
+			"sourceTree": "<group>"
+		},
+		"581481E7-47F0-4D40-ADC4-C75CC5B730CC": {
+			"fileRef": "516FD7D6-BC5B-45D1-A716-4E25263610C3",
+			"isa": "PBXBuildFile"
+		},
+		"6F99930C-217D-4116-9B8A-420444CAE89F": {
+			"fileEncoding": "4",
+			"isa": "PBXFileReference",
+			"lastKnownFileType": "sourcecode.cpp.h",
+			"name": "AlcCanvas.h",
+			"sourceTree": "<group>"
+		},
+		"5F7E288A-8ABA-4CAF-95C8-BC80D36A6D32": {
+			"fileEncoding": "4",
+			"isa": "PBXFileReference",
+			"lastKnownFileType": "sourcecode.cpp.h",
+			"name": "AlcModule.h",
+			"sourceTree": "<group>"
+		},
+		"A5123D5E-7ACC-4F2D-8578-C5625ABAF787": {
+			"fileEncoding": "4",
+			"isa": "PBXFileReference",
+			"lastKnownFileType": "sourcecode.cpp.h",
+			"name": "AlcMicrophone.h",
+			"sourceTree": "<group>"
+		},
+		"2EC20D74-C2AA-4BE6-8B05-A6F054E73516": {
+			"fileEncoding": "4",
+			"isa": "PBXFileReference",
+			"lastKnownFileType": "sourcecode.cpp.h",
+			"name": "CreateModules.h",
+			"sourceTree": "<group>"
+		},
+		"60526047-5BB4-4F4A-92B9-662CBD2C084A": {
+			"fileEncoding": "4",
+			"isa": "PBXFileReference",
+			"lastKnownFileType": "sourcecode.cpp.h",
+			"name": "AffectModules.h",
+			"sourceTree": "<group>"
+		},
+		"7D691CBB-437D-4262-850D-687537753D24": {
+			"fileEncoding": "4",
+			"isa": "PBXFileReference",
+			"lastKnownFileType": "sourcecode.cpp.h",
+			"name": "AlchemyV2Plugin.h",
+			"sourceTree": "<group>"
+		},
+		"6E17E9CD-C2C4-423C-BB4C-D40687C3C756": {
+			"fileEncoding": "4",
+			"isa": "PBXFileReference",
+			"lastKnownFileType": "sourcecode.cpp.cpp",
+			"name": "AlchemyV2Plugin.cpp",
+			"sourceTree": "<group>"
+		},
+		"702189A5-7759-404F-8F59-CA5CB0ECDBEF": {
+			"fileRef": "6E17E9CD-C2C4-423C-BB4C-D40687C3C756",
+			"isa": "PBXBuildFile"
 		}
 	},
 	"rootObject": "E4B69B4C0A3A1720003C02F2"

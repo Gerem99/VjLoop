@@ -34,6 +34,7 @@ public:
     virtual void keyReleased(int key) {}
     virtual void mousePressed(int x, int y, int button) {}
     virtual void mouseDragged(int x, int y, int button) {}
+    virtual void mouseMoved(int x, int y) {}
     virtual void mouseReleased(int x, int y, int button) {}
     virtual void mouseEntered(int x, int y) {}
     virtual void mouseExited(int x, int y) {}

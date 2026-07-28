@@ -223,8 +223,11 @@ struct CascadeCard {
     float w, h;
     ofColor color;
     ofBlendMode blendMode = OF_BLENDMODE_ALPHA;
-    int startDelay = 0; // frames left before this card joins the train - tight stagger creates the overlap
-    int age = 0;         // frames since it actually started moving
+    // Frames since this card launched. Starts NEGATIVE - the magnitude is its
+    // stagger behind the head of the train, and the card is invisible until it
+    // reaches 0. Fractional rather than an integer frame countdown so cards can
+    // be spaced closer together than one frame of travel; see draw().
+    float age = 0.0f;
 };
 
 class CascadeBrush : public Brush {
@@ -235,13 +238,10 @@ public:
     void setCanvasSize(float w, float h) { canvasW = w; canvasH = h; }
 
     void update() override {
-        for (auto& c : cards) {
-            if (c.startDelay > 0) { c.startDelay--; continue; }
-            c.age++;
-        }
+        for (auto& c : cards) c.age += 1.0f;
         for (auto it = cards.begin(); it != cards.end(); ) {
-            if (it->startDelay <= 0 && isDone(*it)) {
-                bakeCard(*it);
+            if (it->age >= 0.0f && isDone(*it)) {
+                bakeCard(*it, false);
                 it = cards.erase(it);
             } else {
                 ++it;
@@ -269,6 +269,37 @@ public:
         ofVec2f origin(current_p.x, current_p.y);
         float w = brushSensitivity * ofRandom(5.5f, 6.5f);
 
+        // Hard cap on total live cards. Nothing here bounded card count
+        // otherwise: a spawn can fire every ~15px of drag distance, each adds
+        // up to 60 cards, and a card can stay alive up to 10s (maxAge) or
+        // until it crosses the whole canvas - so a sustained multi-second
+        // drag was spawning trains faster than earlier ones could finish
+        // traveling off-canvas, growing the live count without bound and
+        // tanking the frame rate. Bake the oldest cards in early to make room
+        // rather than dropping new spawns, so the stream near your cursor -
+        // the part you're actually watching - always stays live.
+        while ((int)cards.size() + trainSize > maxCards && !cards.empty()) {
+            bakeCard(cards.front(), true); // called from draw() - canvas is already bound
+            cards.erase(cards.begin());
+        }
+
+        // Stagger between consecutive cards, in frames, sized so they land
+        // about a quarter of a card-width apart along the path - that overlap
+        // is what shingles them into one solid-looking ribbon.
+        //
+        // This has to be derived, not fixed. The old `startDelay = i * 2`
+        // frames only shingled at sensitivity ~1: launchSpeed and amplitude
+        // both scale with brushSensitivity while the stagger and period did
+        // not, so by sensitivity 3.5 neighbours sat 21px apart along the path
+        // (a full card width) PLUS up to ~28px perpendicular, because 2 frames
+        // is a tenth of the bounce period and the parabola moves fastest right
+        // at touch-down. That's a chain of separated squares, not a band.
+        //
+        // The bounce's peak perpendicular speed counts as much as the travel
+        // speed here, so pace off the two combined.
+        float maxPerpSpeed = amplitude * 4.0f / period; // |d(bounce)/dt| at touch-down
+        float cardDt = ofClamp((w * 0.25f) / ofVec2f(launchSpeed, maxPerpSpeed).length(), 0.05f, 1.0f);
+
         for (int i = 0; i < trainSize; i++) {
             CascadeCard c;
             c.origin = origin;
@@ -280,7 +311,7 @@ public:
             c.h = w * 1.4f; // playing-card aspect ratio
             c.color = color;
             c.blendMode = blendMode;
-            c.startDelay = i * 2; // tight ~2-frame stagger -> dense overlapping shingle, not a spread-out train
+            c.age = -(float)i * cardDt;
             cards.push_back(c);
         }
     }
@@ -289,7 +320,7 @@ public:
     // canvas it gets baked into the persistent canvas and stops appearing here.
     void drawOverlay(ofFbo& renderTarget) {
         bool anyVisible = false;
-        for (auto& c : cards) if (c.startDelay <= 0) { anyVisible = true; break; }
+        for (auto& c : cards) if (c.age >= 0.0f) { anyVisible = true; break; }
         if (!anyVisible) return;
 
         renderTarget.begin();
@@ -306,7 +337,7 @@ public:
         bool blendSet = false;
         ofBlendMode currentMode = OF_BLENDMODE_ALPHA;
         for (auto& c : cards) {
-            if (c.startDelay > 0) continue;
+            if (c.age < 0.0f) continue;
             if (!blendSet || c.blendMode != currentMode) {
                 ofEnableBlendMode(c.blendMode);
                 currentMode = c.blendMode;
@@ -325,14 +356,17 @@ private:
     float distanceSinceSpawn = 0.0f;
     float canvasW = 1920.0f, canvasH = 1080.0f;
     static constexpr int maxAge = 600; // ~10s @60fps safety valve
+    static constexpr int maxCards = 400; // hard cap on total live cards - see draw()
 
     // Pure function of elapsed time - every card with the same origin/dir/
     // speed/amplitude/period traces this exact curve, just time-shifted by
-    // its own startDelay/age. Bounce is a parabola (0 at each touch-down,
+    // its own age. Bounce is a parabola (0 at each touch-down,
     // peak at mid-bounce) applied perpendicular to the travel direction, so
     // the train curves like a wavy tube along whatever angle you dragged.
+    // Held at the origin for a not-yet-launched (negative age) card, which a
+    // whole train can briefly be if it gets evicted the same frame it spawned.
     ofVec2f cardPos(CascadeCard& c) {
-        float t = (float)c.age;
+        float t = std::max(0.0f, c.age);
         ofVec2f perp(-c.dir.y, c.dir.x);
         float u = fmodf(t, c.period) / c.period;
         float bounce = c.amplitude * 4.0f * u * (1.0f - u);
@@ -357,8 +391,23 @@ private:
         ofFill();
     }
 
-    void bakeCard(CascadeCard& c) {
+    // `canvasAlreadyBound` must be true when this is reached from draw():
+    // AlchemyPlugin::mouseDragged holds canvas.begin() open for the whole
+    // mouse event, and OF refuses to bind an FBO onto itself - bind() logs a
+    // warning and pushes nothing, while the matching end() still pops the
+    // framebuffer stack. So a nested begin/end here silently unbound the
+    // canvas and sent the entire rest of the stroke to whatever framebuffer
+    // was underneath, then left the outer end() logging "unbalanced fbo
+    // bind/unbind". With the eviction cap firing on any sustained drag, that
+    // was happening on essentially every stroke. Draw straight into the
+    // already-bound canvas in that case, and leave blend state alone - it
+    // belongs to the caller, which set it from this same drag event.
+    void bakeCard(CascadeCard& c, bool canvasAlreadyBound) {
         if (!canvasPtr) return;
+        if (canvasAlreadyBound) {
+            drawCard(c);
+            return;
+        }
         canvasPtr->begin();
         ofEnableBlendMode(c.blendMode);
         drawCard(c);
@@ -424,12 +473,21 @@ public:
             b.framesSinceTouch++;
             for (auto& s : b.strands) stepPhysics(s, &b.headTarget);
         }
-        // If a bundle hasn't been fed a new head position in a while (e.g. the
-        // mouseReleased event never reached us), let it go free rather than
-        // leaving it pinned mid-air indefinitely.
+        // If a bundle hasn't been fed a new head position in a long while
+        // (e.g. the mouseReleased event genuinely never reached us), let it
+        // go free rather than leaving it pinned mid-air forever. This needs
+        // to be generous: AlchemyPlugin::mouseReleased() already calls this
+        // brush's mouseReleased() unconditionally on every real mouse-up, so
+        // this is only a last-resort fallback, not the normal release path.
+        // It was 10 frames (~0.17s) before, which is well within a normal
+        // pause between OS mouse-move events during a slow, careful drag -
+        // so holding the button down but briefly not moving would falsely
+        // "release" the strand, and the next real movement created a whole
+        // new one from scratch while the old one fell away independently.
+        // That mid-drag reset is what looked like a flicker/restart.
         for (auto it = activeBundles.begin(); it != activeBundles.end(); ) {
-            if (it->framesSinceTouch > 10) {
-                for (auto& s : it->strands) strands.push_back(s);
+            if (it->framesSinceTouch > 180) {
+                for (auto& s : it->strands) releaseStrand(s);
                 it = activeBundles.erase(it);
             } else ++it;
         }
@@ -529,19 +587,28 @@ private:
     static constexpr float restLength = 4.0f;
     static constexpr int maxAge = 240; // ~4s @60fps safety valve so numerical noise can't stall a strand forever
 
+    // age was accumulating the entire time a strand was pinned to the cursor,
+    // not just after release - so any drag longer than ~4s (maxAge) meant the
+    // strand was already "expired" the instant you let go, skipping the
+    // droop/settle animation entirely and baking it instantly wherever it
+    // was. It resets here at the moment of release, since the timeout should
+    // only ever measure how long it's been free-falling.
+    //
+    // Velocity is zeroed too: while pinned, a strand's head is jumped
+    // straight to the cursor every frame (see stepPhysics), so pos - oldPos
+    // at release time is really just the cursor's own velocity in its last
+    // tracked frame, not anything the strand itself accumulated. Carrying
+    // that into free-fall meant releasing mid-swipe launched the head off in
+    // whatever direction you were last dragging - a "running start" instead
+    // of just calmly starting to droop from rest.
+    void releaseStrand(RibbonStrand& s) {
+        s.age = 0;
+        if (!s.particles.empty()) s.particles[0].oldPos = s.particles[0].pos;
+        strands.push_back(s);
+    }
+
     void releaseAllBundles() {
-        // age was accumulating the entire time a strand was pinned to the
-        // cursor, not just after release - so any drag longer than ~4s
-        // (maxAge) meant the strand was already "expired" the instant you let
-        // go, skipping the droop/settle animation entirely and baking it
-        // instantly wherever it was. The timeout should only ever measure how
-        // long it's been free-falling, so it resets here at the moment of release.
-        for (auto& b : activeBundles) {
-            for (auto& s : b.strands) {
-                s.age = 0;
-                strands.push_back(s);
-            }
-        }
+        for (auto& b : activeBundles) for (auto& s : b.strands) releaseStrand(s);
         activeBundles.clear();
     }
 
@@ -562,8 +629,17 @@ private:
             s.particles[0].pos = *headTarget;
         }
         // Chain-length constraint (keeps neighboring particles ~restLength
-        // apart, like a rope) relaxed over a few iterations for stability.
-        for (int iter = 0; iter < 3; iter++) {
+        // apart, like a rope). Each iteration only propagates a correction
+        // one link further down the chain, so with 14 particles, 3
+        // iterations can't get a head-movement correction all the way to the
+        // tail within a single frame - during a normal-speed drag (the head
+        // can jump 20-30px/frame against a 4px rest length) the chain was
+        // stretching far past its rest length and only catching up over many
+        // frames, which is what produced the oversized, wildly whipping
+        // loops instead of a taut trailing ribbon. Matching the iteration
+        // count to (roughly) the particle count lets a correction reach the
+        // whole chain in one frame.
+        for (int iter = 0; iter < particlesPerStrand; iter++) {
             for (size_t i = 1; i < s.particles.size(); i++) {
                 RibbonParticle& a = s.particles[i - 1];
                 RibbonParticle& b = s.particles[i];
@@ -598,6 +674,7 @@ private:
         ofMesh& mesh = scratchMesh;
 
         size_t n = s.particles.size();
+        ofVec2f prevPerp;
         for (size_t i = 0; i < n; i++) {
             ofVec2f dir;
             if (i == 0) dir = s.particles[1].pos - s.particles[0].pos;
@@ -606,6 +683,19 @@ private:
             if (dir.length() < 0.0001f) dir.set(1, 0);
             dir.normalize();
             ofVec2f perp(-dir.y, dir.x);
+
+            // A drooping/curling strand's local tangent can reverse direction
+            // (tight curls, doubling back on itself), which flips this
+            // "rotate tangent 90 degrees" perpendicular to the opposite side
+            // from one vertex to the next. In a triangle strip that flip
+            // twists the quad into a bowtie instead of a flat quad, which
+            // renders as a thin diagonal sliver rather than a filled
+            // rectangle - that's the dashed/chevron texture instead of a
+            // smooth continuous band. Keeping the perpendicular on the same
+            // side as the previous vertex (flipping it if the dot product
+            // goes negative) keeps the strip from twisting.
+            if (i > 0 && perp.dot(prevPerp) < 0.0f) perp = -perp;
+            prevPerp = perp;
 
             ofVec2f left = s.particles[i].pos + perp * s.particles[i].radius;
             ofVec2f right = s.particles[i].pos - perp * s.particles[i].radius;
