@@ -14,7 +14,12 @@ void AiManager::setup() {
         ofStringReplace(apiKey, "\r", "");
         ofStringReplace(apiKey, " ", "");
         hasKey = !apiKey.empty();
-        ofLogNotice("AiManager") << "API Key loaded successfully.";
+        if (hasKey) {
+            // Log the length only - never the key itself.
+            ofLogNotice("AiManager") << "API key loaded (" << apiKey.length() << " chars).";
+        } else {
+            ofLogError("AiManager") << "api_key.txt is empty - paste your Gemini API key into it. AI generation disabled.";
+        }
     } else {
         ofLogError("AiManager") << "api_key.txt not found in bin/data/ directory! AI generation will be disabled.";
     }
