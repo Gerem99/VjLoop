@@ -1,9 +1,12 @@
 #include "AiManager.h"
 
-// Gemini model used for shader generation. Google retires model versions
-// periodically - if requests start failing with 404, check the current model
-// list at ai.google.dev and update this name.
-static const char* kGeminiModel = "gemini-2.5-flash";
+// Gemini model used for shader generation. This is the moving "latest flash"
+// alias rather than a pinned version: Google retires specific versions and
+// blocks new projects from using older ones (gemini-2.5-flash already returns
+// 404 "no longer available to new users"), so pinning quietly rots. Verified
+// resolving to gemini-3.6-flash. Pin a concrete version here only if a future
+// model starts generating shaders that will not compile.
+static const char* kGeminiModel = "gemini-flash-latest";
 
 void AiManager::setup() {
     ofFile file("api_key.txt");
