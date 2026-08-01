@@ -15,8 +15,8 @@ void NodeGui::setup(NodeGraph* graph) {
     area.x = 20;
     area.y = 80;
     area.width = ofGetWidth() - 360; // Room for settings sidebar
-    area.height = 520;
-    
+    area.height = std::max(400.0f, ofGetHeight() - area.y - 20.0f);
+
     autoLayout();
 }
 
@@ -50,10 +50,14 @@ void NodeGui::mouseScrolled(int x, int y, float scrollY) {
 void NodeGui::update() {
     if (!active || !nodeGraph) return;
 
-    // Keep area updated in case window resizes
+    // Keep area updated in case window resizes. The workspace runs to the
+    // bottom of the window rather than stopping short of it: the lower band
+    // used to be reserved for the plugin-mode dashboard, which isn't drawn in
+    // node mode, so it was dead space nodes couldn't be dragged into. The
+    // master preview floats over this region and can be moved out of the way.
     area.x = 20;
     area.y = 80;
-    area.height = std::max(400.0f, ofGetHeight() - 380.0f);
+    area.height = std::max(400.0f, ofGetHeight() - area.y - 20.0f);
     // Always reserve the sidebar's space, selected or not - resizing the
     // canvas on selection change moved the drag-clamp bounds mid-gesture
     // and made nodes near the right edge jump when grabbed.
