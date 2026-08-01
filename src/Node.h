@@ -16,6 +16,10 @@ struct Pin {
     std::string name;
     PinType type;
     bool isInput;
+
+    // Backed by a bool parameter - drawn as a compact toggle rather than a
+    // slider, which saves a lot of room on plugin nodes.
+    bool isToggle = false;
     
     // Connection info
     std::string connectedNodeId = "";
@@ -42,6 +46,8 @@ public:
     // GUI position for the node visual representation
     ofVec2f pos{100, 100};
     ofVec2f size{180, 140};
+    // Collapsed nodes draw as just their header bar (double-click the header)
+    bool collapsed = false;
     
     std::vector<Pin> inputs;
     std::vector<Pin> outputs;

@@ -78,12 +78,24 @@ private:
     // Sidebar parameter row metrics, shared by drawing and hit-testing so the
     // two can never drift apart.
     static constexpr float kParamRowH = 34.0f;
+    static constexpr float kToggleRowH = 20.0f; // bool params need far less room
     static constexpr float kParamsTop = 120.0f;
     static constexpr float kSliderH = 10.0f;
 
     // Node box sizing
     static constexpr float kNodeHeaderH = 30.0f;
     static constexpr float kPinSpacing = 16.0f;
+
+    // User-adjustable cap on how tall a node box may grow
+    float maxNodeHeight = 320.0f;
+    bool bDraggingMaxSize = false;
+    ofRectangle getMaxSizeSliderRect() const;
+
+    // The settings sidebar can be dragged by its title bar so it can be moved
+    // off nodes it would otherwise cover.
+    ofVec2f sidebarOffset{0, 0};
+    bool bDraggingSidebar = false;
+    ofVec2f sidebarDragOffset;
 
     // Helpers
     ActivePinInfo getPinAtMouse(float mx, float my);

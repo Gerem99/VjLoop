@@ -73,6 +73,7 @@ public:
             } else if (p.isOfType<bool>()) {
                 // Exposed as an int pin: 0 = off, anything else = on
                 if (Pin* pin = addParamPin(p, PinType::INT)) {
+                    pin->isToggle = true;
                     pin->intVal = p.cast<bool>().get() ? 1 : 0;
                     pin->floatVal = (float)pin->intVal;
                 }

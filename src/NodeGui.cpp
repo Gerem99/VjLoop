@@ -21,7 +21,13 @@ void NodeGui::setup(NodeGraph* graph) {
 }
 
 ofRectangle NodeGui::getSidebarRect() const {
-    return ofRectangle(area.x + area.width + 20, area.y, 300, area.height);
+    return ofRectangle(area.x + area.width + 20 + sidebarOffset.x,
+                       area.y + sidebarOffset.y, 300, area.height);
+}
+
+// Slider capping node box height, drawn along the top of the workspace.
+ofRectangle NodeGui::getMaxSizeSliderRect() const {
+    return ofRectangle(area.x + area.width - 210.0f, area.y - 22.0f, 200.0f, 10.0f);
 }
 
 // Size each node box to the number of pins it actually has. Plugin nodes
@@ -32,11 +38,16 @@ void NodeGui::resizeNodesToPins() {
     for (auto& pair : nodeGraph->getNodes()) {
         auto& node = pair.second;
         if (!node) continue;
+        if (node->collapsed) {
+            node->size.y = kNodeHeaderH;
+            continue;
+        }
         size_t rows = std::max(node->inputs.size(), node->outputs.size());
         float wanted = kNodeHeaderH + (rows + 1) * kPinSpacing;
-        // Never taller than the workspace, so a node can always be dragged.
-        float cap = std::max(140.0f, area.height - 20.0f);
-        node->size.y = ofClamp(wanted, 140.0f, cap);
+        // Never taller than the user's cap or the workspace, so a node can
+        // always be dragged.
+        float cap = std::min(maxNodeHeight, std::max(140.0f, area.height - 20.0f));
+        node->size.y = ofClamp(wanted, 140.0f, std::max(140.0f, cap));
     }
 }
 
@@ -73,6 +84,25 @@ void NodeGui::draw() {
     
     // Workspace background and grid removed, as ofApp.cpp already handles it globally.
     
+    // 1. Max node height slider, along the top edge of the workspace
+    {
+        ofRectangle sr = getMaxSizeSliderRect();
+        ofFill();
+        ofSetColor(40, 40, 50);
+        ofDrawRectangle(sr);
+        float pct = ofMap(maxNodeHeight, 60.0f, 600.0f, 0.0f, 1.0f, true);
+        ofSetColor(255, 0, 128);
+        ofDrawRectangle(sr.x, sr.y, sr.width * pct, sr.height);
+        ofNoFill();
+        ofSetLineWidth(1);
+        ofSetColor(bDraggingMaxSize ? ofColor(0, 255, 255) : ofColor(120, 120, 130));
+        ofDrawRectangle(sr);
+        ofFill();
+        ofSetColor(140, 140, 150);
+        ofDrawBitmapString("Max node height: " + ofToString((int)maxNodeHeight),
+                           sr.x - 230.0f, sr.y + 9.0f);
+    }
+
     // 2. Draw connections
     drawConnections();
     
@@ -127,7 +157,14 @@ void NodeGui::draw() {
         }
         float typeX = node->pos.x + node->size.x - typeShort.length() * 8.0f - 10.0f;
         ofDrawBitmapString(typeShort, typeX, node->pos.y + 20);
-        
+
+        // Collapsed: header only, no pins or body content
+        if (node->collapsed) {
+            ofSetColor(255, 0, 128);
+            ofDrawBitmapString("+", node->pos.x + node->size.x - 12.0f, node->pos.y + 20);
+            continue;
+        }
+
         // Draw input pins
         float inputSpacing = (node->size.y - 30.0f) / (node->inputs.size() + 1);
         for (size_t i = 0; i < node->inputs.size(); i++) {
@@ -382,13 +419,39 @@ void NodeGui::drawSettingsPanel() {
     float startY = panelRect.y + kParamsTop - sidebarScroll;
     float clipTop = panelRect.y + kParamsTop - kParamRowH;
     float clipBottom = panelRect.y + panelRect.height - 55.0f;
-    int index = 0;
+    float rowY = startY;
 
     for (auto& pin : node->inputs) {
         if (pin.type == PinType::FLOAT || pin.type == PinType::INT) {
-            float py = startY + index * kParamRowH;
+            float py = rowY;
+            rowY += pin.isToggle ? kToggleRowH : kParamRowH;
+
             // Skip rows scrolled out of view
-            if (py < clipTop || py > clipBottom) { index++; continue; }
+            if (py < clipTop || py > clipBottom) continue;
+
+            // Bool parameters draw as a one-line toggle instead of a slider
+            if (pin.isToggle) {
+                bool on = (pin.intVal != 0);
+                float bx = panelRect.x + 15;
+                float by = py + 2;
+                float bs = 13.0f;
+                ofFill();
+                ofSetColor(on ? ofColor(255, 0, 128) : ofColor(40, 40, 50));
+                ofDrawRectangle(bx, by, bs, bs);
+                ofNoFill();
+                ofSetLineWidth(1);
+                ofSetColor(120, 120, 130);
+                ofDrawRectangle(bx, by, bs, bs);
+                ofFill();
+                ofSetColor(on ? 255 : 150);
+                ofDrawBitmapString(pin.name, bx + bs + 8, by + 11);
+
+                if (!pin.connectedNodeId.empty() || !pin.dataSourceName.empty()) {
+                    ofSetColor(0, 255, 255);
+                    ofDrawBitmapString("~", panelRect.x + panelRect.width - 24, by + 11);
+                }
+                continue;
+            }
 
             ofSetColor(255);
             std::string valStr = (pin.type == PinType::FLOAT) ? ofToString(pin.floatVal, 2) : ofToString(pin.intVal);
@@ -435,12 +498,11 @@ void NodeGui::drawSettingsPanel() {
                 ofDrawBitmapString("[DRIVEN BY: " + driver + "]", sx + 6, py + 18);
             }
             
-            index++;
         }
     }
 
     // Total height of the parameter list, used to bound scrolling
-    sidebarContentH = index * kParamRowH;
+    sidebarContentH = rowY - startY;
 
     // Scroll indicator when the list overflows the panel
     float viewH = panelRect.height - kParamsTop - 20.0f;
@@ -560,7 +622,29 @@ void NodeGui::mousePressed(int x, int y, int button) {
         bDropdownOpen = false; // Close dropdown regardless
         return; // Consume click
     }
-    
+
+    // 0a. Max node height slider
+    {
+        ofRectangle sr = getMaxSizeSliderRect();
+        if (sr.inside(x, y)) {
+            bDraggingMaxSize = true;
+            float pct = ofClamp((x - sr.x) / sr.width, 0.0f, 1.0f);
+            maxNodeHeight = 60.0f + pct * (600.0f - 60.0f);
+            return;
+        }
+    }
+
+    // 0b. Grab the sidebar by its title bar so it can be moved off nodes
+    {
+        ofRectangle panel = getSidebarRect();
+        ofRectangle titleBar(panel.x, panel.y, panel.width, 35.0f);
+        if (titleBar.inside(x, y)) {
+            bDraggingSidebar = true;
+            sidebarDragOffset = ofVec2f(x, y) - ofVec2f(panel.x, panel.y);
+            return;
+        }
+    }
+
     // 1. Check interaction inside sidebar settings panel
     if (!selectedNodeId.empty()) {
         ofRectangle panelRect = getSidebarRect();
@@ -580,11 +664,24 @@ void NodeGui::mousePressed(int x, int y, int button) {
                 float startY = panelRect.y + kParamsTop - sidebarScroll;
                 float clipTop = panelRect.y + kParamsTop - kParamRowH;
                 float clipBottom = panelRect.y + panelRect.height - 55.0f;
-                int index = 0;
+                float rowY = startY;
                 for (auto& pin : node->inputs) {
                     if (pin.type == PinType::FLOAT || pin.type == PinType::INT) {
-                        float py = startY + index * kParamRowH;
-                        if (py < clipTop || py > clipBottom) { index++; continue; }
+                        float py = rowY;
+                        rowY += pin.isToggle ? kToggleRowH : kParamRowH;
+                        if (py < clipTop || py > clipBottom) continue;
+
+                        // Toggle: click anywhere on the row flips it
+                        if (pin.isToggle) {
+                            if (button == 0 && pin.connectedNodeId.empty() && pin.dataSourceName.empty() &&
+                                y >= py && y <= py + kToggleRowH) {
+                                pin.intVal = (pin.intVal != 0) ? 0 : 1;
+                                pin.floatVal = (float)pin.intVal;
+                                return;
+                            }
+                            continue;
+                        }
+
                         float sx = panelRect.x + 15;
                         float sy = py + 16;
                         float sw = panelRect.width - 30;
@@ -616,7 +713,6 @@ void NodeGui::mousePressed(int x, int y, int button) {
                                 return;
                             }
                         }
-                        index++;
                     }
                 }
             }
@@ -655,11 +751,18 @@ void NodeGui::mousePressed(int x, int y, int button) {
             // Double Click Detection
             uint64_t now = ofGetElapsedTimeMillis();
             if (now - lastClickTime < 300 && lastClickedNodeId == clickedNodeId) {
-                // Double click!
-                if (onNodeDoubleClicked) {
-                    onNodeDoubleClicked(node);
+                bool onHeader = (y <= node->pos.y + kNodeHeaderH);
+                if (onHeader) {
+                    // Collapse/expand to the header bar. resizeNodesToPins()
+                    // applies the new height on the next update().
+                    node->collapsed = !node->collapsed;
+                    bDraggingNode = false;
+                } else {
+                    if (onNodeDoubleClicked) {
+                        onNodeDoubleClicked(node);
+                    }
+                    ofNotifyEvent(nodeDoubleClickedEvent, node);
                 }
-                ofNotifyEvent(nodeDoubleClickedEvent, node);
             }
             lastClickTime = now;
             lastClickedNodeId = clickedNodeId;
@@ -672,14 +775,31 @@ void NodeGui::mousePressed(int x, int y, int button) {
 
 void NodeGui::mouseDragged(int x, int y, int button) {
     if (!active || !nodeGraph) return;
-    
+
+    // 0a. Max node height slider
+    if (bDraggingMaxSize) {
+        ofRectangle sr = getMaxSizeSliderRect();
+        float pct = ofClamp((x - sr.x) / sr.width, 0.0f, 1.0f);
+        maxNodeHeight = 60.0f + pct * (600.0f - 60.0f);
+        return;
+    }
+
+    // 0b. Move the settings sidebar
+    if (bDraggingSidebar) {
+        ofVec2f base(area.x + area.width + 20, area.y);
+        ofVec2f wanted = ofVec2f(x, y) - sidebarDragOffset;
+        sidebarOffset = wanted - base;
+        // Keep at least part of the title bar on screen
+        sidebarOffset.x = ofClamp(sidebarOffset.x, -base.x, ofGetWidth() - base.x - 60.0f);
+        sidebarOffset.y = ofClamp(sidebarOffset.y, -base.y + 60.0f, ofGetHeight() - base.y - 60.0f);
+        return;
+    }
+
     // 1. Drag Settings Sliders
     if (bDraggingSlider && !selectedNodeId.empty()) {
         auto node = nodeGraph->getNode(selectedNodeId);
         if (node) {
             ofRectangle panelRect = getSidebarRect();
-            float startY = panelRect.y + 120;
-            int index = 0;
             for (auto& pin : node->inputs) {
                 if (pin.type == PinType::FLOAT || pin.type == PinType::INT) {
                     if (pin.name == draggingParamName && pin.connectedNodeId.empty()) {
@@ -696,7 +816,6 @@ void NodeGui::mouseDragged(int x, int y, int button) {
                         }
                         break;
                     }
-                    index++;
                 }
             }
         }
@@ -728,7 +847,10 @@ void NodeGui::mouseDragged(int x, int y, int button) {
 
 void NodeGui::mouseReleased(int x, int y, int button) {
     if (!active || !nodeGraph) return;
-    
+
+    bDraggingMaxSize = false;
+    bDraggingSidebar = false;
+
     // 1. Release Connection line
     if (bDraggingConnection) {
         ActivePinInfo releasePin = getPinAtMouse(x, y);
