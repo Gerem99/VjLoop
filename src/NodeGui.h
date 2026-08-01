@@ -25,6 +25,7 @@ public:
     void mousePressed(int x, int y, int button);
     void mouseDragged(int x, int y, int button);
     void mouseReleased(int x, int y, int button);
+    void mouseScrolled(int x, int y, float scrollY);
     void keyPressed(int key);
     
     // Toggle active state of the overlay
@@ -69,6 +70,21 @@ private:
     uint64_t lastClickTime = 0;
     std::string lastClickedNodeId = "";
     
+    // Sidebar scrolling - plugin nodes publish enough parameters to overflow
+    // the panel, so the parameter list scrolls instead of running off-screen.
+    float sidebarScroll = 0.0f;
+    float sidebarContentH = 0.0f;
+
+    // Sidebar parameter row metrics, shared by drawing and hit-testing so the
+    // two can never drift apart.
+    static constexpr float kParamRowH = 34.0f;
+    static constexpr float kParamsTop = 120.0f;
+    static constexpr float kSliderH = 10.0f;
+
+    // Node box sizing
+    static constexpr float kNodeHeaderH = 30.0f;
+    static constexpr float kPinSpacing = 16.0f;
+
     // Helpers
     ActivePinInfo getPinAtMouse(float mx, float my);
     std::string getNodeIdAtMouse(float mx, float my);
@@ -76,4 +92,6 @@ private:
     void drawConnections();
     void drawSettingsPanel();
     void getParamRange(const std::string& name, float& minVal, float& maxVal);
+    ofRectangle getSidebarRect() const;
+    void resizeNodesToPins();
 };

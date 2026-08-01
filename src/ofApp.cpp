@@ -570,6 +570,11 @@ void ofApp::mouseEntered(int x, int y) {}
 void ofApp::mouseExited(int x, int y) {}
 
 void ofApp::mouseScrolled(int x, int y, float scrollX, float scrollY) {
+    if (engineMode == 1) {
+        // Node mode: scroll the settings sidebar's parameter list
+        nodeGui.mouseScrolled(x, y, scrollY);
+        return;
+    }
     if (engineMode != 0 || selectedPluginIndex == -1) return;
     float contentHeight = pluginGui.getHeight();
     if (contentHeight <= kPluginGuiViewportHeight) return;
