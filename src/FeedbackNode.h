@@ -58,25 +58,26 @@ public:
         
         nextFbo.begin();
         ofClear(0, 0, 0, 0);
-        
+
         ofEnableAlphaBlending();
-        
-        // 1. Draw the previous frame with transforms (Feedback accumulation)
-        ofPushMatrix();
-        ofTranslate(nextFbo.getWidth() / 2.0f + offsetX, nextFbo.getHeight() / 2.0f + offsetY);
-        ofRotateDeg(rotate);
-        ofScale(scale, scale);
-        
-        ofSetColor(255, 255, 255, decay * 255.0f);
-        prevFbo.draw(-prevFbo.getWidth() / 2.0f, -prevFbo.getHeight() / 2.0f);
-        ofPopMatrix();
-        
-        // 2. Overlay the new input frame
+
+        // 1. Fresh input at the bottom - an opaque source (camera) drawn on
+        //    top would completely cover the accumulated trails.
         if (inputTex && inputTex->isAllocated()) {
             ofSetColor(255, 255, 255, 255);
             inputTex->draw(0, 0, nextFbo.getWidth(), nextFbo.getHeight());
         }
-        
+
+        // 2. Decayed, transformed history over it (feedback accumulation)
+        ofPushMatrix();
+        ofTranslate(nextFbo.getWidth() / 2.0f + offsetX, nextFbo.getHeight() / 2.0f + offsetY);
+        ofRotateDeg(rotate);
+        ofScale(scale, scale);
+
+        ofSetColor(255, 255, 255, decay * 255.0f);
+        prevFbo.draw(-prevFbo.getWidth() / 2.0f, -prevFbo.getHeight() / 2.0f);
+        ofPopMatrix();
+
         ofDisableAlphaBlending();
         nextFbo.end();
         
