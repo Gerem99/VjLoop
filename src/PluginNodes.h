@@ -8,15 +8,27 @@
 #include "LiveDatamoshPlugin.h"
 #include "RuttEtraPlugin.h"
 
-// Base wrapper for plugins that don't need complex parameter setups yet
+// Base wrapper exposing a plugin as a node. Every parameter the plugin
+// publishes through getParameters() becomes an input pin, so wrapped plugins
+// are controllable from the Live Console ("datamosh.Blend Amount = 0.4") and
+// can be driven by modulator nodes - without this they had only a texture pin
+// and were unreachable in node mode.
 template<typename T>
 class PluginNodeWrapper : public Node {
 public:
     std::shared_ptr<T> plugin;
     ofFbo internalFbo;
     InputManager* inputManager = nullptr;
-    
-    PluginNodeWrapper(InputManager* im, const std::string& nodeId, const std::string& type) 
+
+    // Pin name -> the plugin parameter it drives
+    struct ParamBinding {
+        std::string pinName;
+        ofAbstractParameter* param = nullptr;
+        PinType type = PinType::FLOAT;
+    };
+    std::vector<ParamBinding> paramBindings;
+
+    PluginNodeWrapper(InputManager* im, const std::string& nodeId, const std::string& type)
         : inputManager(im) {
         id = nodeId;
         typeName = type;
@@ -24,20 +36,88 @@ public:
         outputs.push_back({"out", PinType::TEXTURE, false});
         plugin = std::make_shared<T>();
     }
-    
+
     void setup(int w, int h) override {
         plugin->setup(w, h);
         internalFbo.allocate(w, h, GL_RGBA);
         internalFbo.getTexture().setTextureMinMagFilter(GL_NEAREST, GL_NEAREST);
-        
+
         internalFbo.begin();
         ofClear(0, 0, 0, 0);
         internalFbo.end();
+
+        // Parameters only exist once the plugin has run its own setup()
+        bindParameters(plugin->getParameters());
     }
-    
+
+    // Walk the plugin's parameter tree and mirror each scalar parameter as a
+    // pin seeded with the parameter's current value.
+    void bindParameters(ofParameterGroup& group) {
+        for (std::size_t i = 0; i < group.size(); i++) {
+            ofAbstractParameter& p = group.get(i);
+
+            if (dynamic_cast<ofParameterGroup*>(&p)) {
+                bindParameters(group.getGroup(i));
+                continue;
+            }
+
+            if (p.isOfType<float>()) {
+                if (Pin* pin = addParamPin(p, PinType::FLOAT)) {
+                    pin->floatVal = p.cast<float>().get();
+                }
+            } else if (p.isOfType<int>()) {
+                if (Pin* pin = addParamPin(p, PinType::INT)) {
+                    pin->intVal = p.cast<int>().get();
+                    pin->floatVal = (float)pin->intVal;
+                }
+            } else if (p.isOfType<bool>()) {
+                // Exposed as an int pin: 0 = off, anything else = on
+                if (Pin* pin = addParamPin(p, PinType::INT)) {
+                    pin->intVal = p.cast<bool>().get() ? 1 : 0;
+                    pin->floatVal = (float)pin->intVal;
+                }
+            }
+            // Other types (colors, strings) stay GUI-only for now.
+        }
+    }
+
+    // Returns the new pin, or nullptr if it was skipped (unnamed or duplicate).
+    Pin* addParamPin(ofAbstractParameter& p, PinType type) {
+        std::string name = p.getName();
+        if (name.empty() || getInputPin(name)) return nullptr;
+        inputs.push_back({name, type, true});
+        paramBindings.push_back({name, &p, type});
+        return getInputPin(name);
+    }
+
+    // Push pin values into the plugin's parameters. Only writes on change so
+    // the GUI stays usable - otherwise a stale pin would fight every slider.
+    void applyParameterPins() {
+        for (auto& b : paramBindings) {
+            Pin* pin = getInputPin(b.pinName);
+            if (!pin || !b.param) continue;
+
+            if (b.type == PinType::FLOAT && b.param->template isOfType<float>()) {
+                auto& param = b.param->template cast<float>();
+                if (param.get() != pin->floatVal) param.set(pin->floatVal);
+            } else if (b.type == PinType::INT) {
+                if (b.param->template isOfType<int>()) {
+                    auto& param = b.param->template cast<int>();
+                    if (param.get() != pin->intVal) param.set(pin->intVal);
+                } else if (b.param->template isOfType<bool>()) {
+                    auto& param = b.param->template cast<bool>();
+                    bool wanted = (pin->intVal != 0);
+                    if (param.get() != wanted) param.set(wanted);
+                }
+            }
+        }
+    }
+
     void update() override {
+        applyParameterPins();
+
         ofTexture* inTex = getConnectedTexture("in");
-        
+
         if (!active) {
             // Bypass mode: Draw input directly if available
             internalFbo.begin();

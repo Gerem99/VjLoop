@@ -365,12 +365,32 @@ void LiveConsole::executeCommand(const std::string& cmd) {
             
             auto node = nodeGraph->getNode(nodeId);
             if (node) {
-                try {
-                    float val = std::stof(rhs);
-                    node->setFloatValue(paramName, val);
-                    terminalHistory.push_back("[SUCCESS] Set " + nodeId + "." + paramName + " = " + rhs);
-                } catch (...) {
-                    terminalHistory.push_back("[ERROR] Invalid parameter value: " + rhs);
+                Pin* pin = node->getInputPin(paramName);
+                if (!pin) {
+                    // Previously this reported success regardless, so typos and
+                    // parameters that simply don't exist looked like they worked.
+                    terminalHistory.push_back("[ERROR] No parameter '" + paramName + "' on node '" + nodeId + "'");
+                    std::string avail = "";
+                    for (const auto& p : node->inputs) {
+                        if (p.type == PinType::TEXTURE) continue;
+                        avail += (avail.empty() ? "" : ", ") + p.name;
+                    }
+                    terminalHistory.push_back(avail.empty()
+                        ? "          (this node has no settable parameters)"
+                        : "          available: " + avail);
+                } else if (pin->type == PinType::TEXTURE) {
+                    terminalHistory.push_back("[ERROR] '" + paramName + "' is a texture input - connect it with | instead");
+                } else {
+                    try {
+                        float val = std::stof(rhs);
+                        // Keep both fields in step: INT/BOOL-backed pins are read
+                        // as intVal, FLOAT pins as floatVal.
+                        pin->floatVal = val;
+                        pin->intVal = (int)val;
+                        terminalHistory.push_back("[SUCCESS] Set " + nodeId + "." + paramName + " = " + rhs);
+                    } catch (...) {
+                        terminalHistory.push_back("[ERROR] Invalid parameter value: " + rhs);
+                    }
                 }
             } else {
                 terminalHistory.push_back("[ERROR] Node not found: " + nodeId);
