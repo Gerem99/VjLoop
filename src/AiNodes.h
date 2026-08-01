@@ -6,6 +6,7 @@
 class AiGlslNode : public Node {
 public:
     ofFbo internalFbo;
+    ofMesh quadMesh;
     ofShader shader;
     bool bShaderLoaded = false;
     bool bWaiting = false;
@@ -32,10 +33,21 @@ public:
     void setup(int w, int h) override {
         internalFbo.allocate(w, h, GL_RGBA);
         internalFbo.getTexture().setTextureMinMagFilter(GL_NEAREST, GL_NEAREST);
-        
+
         internalFbo.begin();
         ofClear(0, 0, 0, 0);
         internalFbo.end();
+
+        // Full-frame quad carrying explicit texture coordinates. ofDrawRectangle
+        // emits none, which left gl_TexCoord[0] at (0,0) for every fragment, so
+        // any generated shader sampling tex0 by texcoord read a single texel.
+        // sampler2DRect coords are in pixels, so span 0..w / 0..h.
+        quadMesh.clear();
+        quadMesh.setMode(OF_PRIMITIVE_TRIANGLE_STRIP);
+        quadMesh.addVertex(glm::vec3(0, 0, 0));  quadMesh.addTexCoord(glm::vec2(0, 0));
+        quadMesh.addVertex(glm::vec3(w, 0, 0));  quadMesh.addTexCoord(glm::vec2(w, 0));
+        quadMesh.addVertex(glm::vec3(0, h, 0));  quadMesh.addTexCoord(glm::vec2(0, h));
+        quadMesh.addVertex(glm::vec3(w, h, 0));  quadMesh.addTexCoord(glm::vec2(w, h));
     }
     
     // Call this from GUI or console to trigger generation
@@ -89,14 +101,15 @@ public:
             shader.setUniform1f("time", ofGetElapsedTimef());
             shader.setUniform2f("resolution", internalFbo.getWidth(), internalFbo.getHeight());
             
-            if (inTex) {
+            bool hasInput = (inTex && inTex->isAllocated());
+            if (hasInput) {
                 shader.setUniformTexture("tex0", *inTex, 1);
             }
-            
-            // Draw a quad for the fragment shader to render onto
+            shader.setUniform1i("hasInput", hasInput ? 1 : 0);
+
             ofSetColor(255);
-            ofDrawRectangle(0, 0, internalFbo.getWidth(), internalFbo.getHeight());
-            
+            quadMesh.draw();
+
             shader.end();
         } else if (inTex) {
             // Passthrough if no shader is generated yet

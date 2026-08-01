@@ -1,5 +1,10 @@
 #include "AiManager.h"
 
+// Gemini model used for shader generation. Google retires model versions
+// periodically - if requests start failing with 404, check the current model
+// list at ai.google.dev and update this name.
+static const char* kGeminiModel = "gemini-2.5-flash";
+
 void AiManager::setup() {
     ofFile file("api_key.txt");
     if (file.exists()) {
@@ -44,7 +49,8 @@ int AiManager::requestGlslShader(const std::string& prompt) {
     std::thread([this, reqId, sysPrompt, key]() {
         ofURLFileLoader loader;
         ofHttpRequest req;
-        req.url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=" + key;
+        req.url = "https://generativelanguage.googleapis.com/v1beta/models/"
+                  + std::string(kGeminiModel) + ":generateContent?key=" + key;
         req.method = ofHttpRequest::POST;
         req.contentType = "application/json";
         
@@ -81,11 +87,26 @@ int AiManager::requestGlslShader(const std::string& prompt) {
 }
 
 std::string AiManager::buildPrompt(const std::string& userPrompt) {
-    return "Write a GLSL fragment shader compatible with openFrameworks (OpenGL 2.1 / GLSL 120 or 150). "
-           "The shader should take a 'uniform sampler2DRect tex0;' as the primary input texture, "
-           "'uniform vec2 resolution;' for the canvas size, and 'uniform float time;' for animations. "
-           "You must ONLY reply with the raw GLSL code wrapped in a ```glsl markdown block. Do not include any other text or explanations. "
-           "The shader MUST compile successfully. "
+    return "Write a GLSL 120 fragment shader for openFrameworks (OpenGL 2.1). "
+           "Write the result to gl_FragColor. Do not use #version 150, 'in'/'out' "
+           "qualifiers, or any GLSL 3.x syntax.\n"
+           "These uniforms are provided; declare only the ones you use:\n"
+           "  uniform sampler2DRect tex0;  // input video/texture from the node graph\n"
+           "  uniform vec2 resolution;     // canvas size in pixels\n"
+           "  uniform float time;          // seconds since start, for animation\n"
+           "  uniform int hasInput;        // 1 if tex0 is connected, 0 if not\n"
+           "COORDINATES - this is critical:\n"
+           "- Use gl_FragCoord.xy for the current pixel position. It ranges from "
+           "0 to resolution, NOT 0 to 1. For normalized coordinates divide by "
+           "resolution: vec2 uv = gl_FragCoord.xy / resolution;\n"
+           "- tex0 is a RECTANGLE texture. Sample it with texture2DRect(tex0, p) "
+           "where p is in PIXEL coordinates (0 to resolution), never 0 to 1. "
+           "Never call texture2D() on tex0, and never multiply a coordinate that "
+           "is already in pixels by resolution.\n"
+           "- If the effect does not need the incoming image, ignore tex0 entirely "
+           "and generate the visual procedurally from gl_FragCoord and time.\n"
+           "Reply with ONLY the raw GLSL wrapped in a ```glsl markdown block - no "
+           "explanation, no comments outside the code. The shader MUST compile.\n"
            "The user's visual request is: " + userPrompt;
 }
 
