@@ -15,10 +15,7 @@ void RuttEtraPlugin::setup(int width, int height) {
     params.setName("Rutt-Etra Controls");
     params.add(active);
     params.add(opacity);
-    params.add(inputSource);
-    params.add(filePath);
-    params.add(filePathTrigger);
-    params.add(blendMode);
+    // Removed legacy input parameters (inputSource, filePath, blendMode) that are not needed in node graph
     params.add(zDepth);
     params.add(yDisplacement);
     params.add(lineWidth);

@@ -73,6 +73,8 @@ public:
         typeName = "SyphonNode";
         outputs.push_back({"out", PinType::TEXTURE, false});
         inputs.push_back({"stream_index", PinType::INT, true});
+        inputs.back().minVal = 0.0f;
+        inputs.back().maxVal = 10.0f;
         setIntValue("stream_index", 0);
     }
     

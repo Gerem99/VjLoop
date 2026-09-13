@@ -4,10 +4,7 @@ void HelpOverlay::setup() {
     sections.clear();
 
     sections.push_back({"GLOBAL", {
-        {"` / ~", "Toggle Live Console"},
-        {"\\", "Toggle Plugin Mode <-> Node Graph Mode"},
         {"F1", "Toggle this help"},
-        {"Double-click Preview", "Toggle Master Preview fullscreen"},
     }});
 
     sections.push_back({"NODE GRAPH MODE", {
@@ -15,34 +12,32 @@ void HelpOverlay::setup() {
         {"Double-click \"glsl\" node", "Open Live Console"},
     }});
 
-    sections.push_back({"PLUGIN MODE", {
-        {"TAB", "Toggle Input Manager panel"},
-        {"SPACE", "Global Stop (deactivate all plugins)"},
+    sections.push_back({"ALCHEMY LIVE DRAWING", {
+        {"1-8", "Select brush (Ribbon, Splatter, Trace, Pressure,"},
+        {"", "Speed, Calligraphy, Drip, Cascade)"},
+        {"Tab / Left / Right", "Cycle next / previous brush"},
+        {"Backspace / Del / X", "Clear canvas completely"},
+        {"H / V", "Toggle mirror horizontal / vertical"},
+        {"M", "Cycle mirror modes (None, H, V, Both)"},
+        {"+ / - or [ / ]", "Increase / decrease brush size"},
+        {"< / > or { / }", "Increase / decrease spatter size"},
+        {"C", "Toggle auto color cycling"},
+        {"R", "Pick random vibrant color"},
+        {"K", "Toggle ink (White / Black / Accent)"},
+        {"B", "Cycle blend mode (Alpha, Add, Screen..)"},
+        {"A", "Cycle brush opacity (100%..25%)"},
+        {"? or /", "Toggle in-window shortcuts overlay"},
     }});
 
-    sections.push_back({"ALCHEMY (Plugin Mode)", {
-        {"H", "Toggle mirror horizontal"},
-        {"V", "Toggle mirror vertical"},
-        {"Backspace", "Clear canvas"},
-        {"1-8", "Select brush: Ribbon, Splatter, Trace,"},
-        {"", "Pressure, Speed, Calligraphy, Drip, Square"},
-        {"+ / -", "Increase / decrease brush size"},
-    }});
-
-    sections.push_back({"TEXT GENERATOR (Plugin Mode)", {
+    sections.push_back({"TEXT GENERATOR", {
         {"(typing)", "Live text input - always capturing keys"},
         {"Backspace", "Delete last character"},
         {"Return", "Insert newline"},
         {"Esc", "Clear all text"},
     }});
 
-    sections.push_back({"OTHER PLUGINS", {
-        {"GlitchLibrary", "GUI-only, no dedicated keys"},
-        {"LiveDatamosh", "GUI-only, no dedicated keys"},
-        {"RuttEtra", "GUI-only, no dedicated keys"},
-    }});
-
     sections.push_back({"LIVE CONSOLE (while open)", {
+        {"Esc", "Close the Live Console"},
         {"Ctrl+E / Ctrl+D", "Toggle Terminal <-> GLSL editor focus"},
         {"F5", "Compile shader from editor"},
         {"Arrow keys", "Move cursor / recall command history"},

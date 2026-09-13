@@ -70,9 +70,14 @@ public:
 
         fbo.begin();
         ofClear(0, 0, 0, 0);
-        if (compileSuccess && inputTex && inputTex->isAllocated()) {
+        
+        if (compileSuccess) {
             shader.begin();
-            shader.setUniformTexture("tex", *inputTex, 0);
+            
+            if (inputTex && inputTex->isAllocated()) {
+                shader.setUniformTexture("tex", *inputTex, 0);
+            }
+            
             shader.setUniform2f("resolution", fbo.getWidth(), fbo.getHeight());
             shader.setUniform1f("time", ofGetElapsedTimef());
             shader.setUniform1f("param1", getFloatValue("param1"));
@@ -80,7 +85,19 @@ public:
             shader.setUniform1f("param3", getFloatValue("param3"));
             
             ofSetColor(255);
-            inputTex->draw(0, 0, fbo.getWidth(), fbo.getHeight());
+            if (inputTex && inputTex->isAllocated()) {
+                inputTex->draw(0, 0, fbo.getWidth(), fbo.getHeight());
+            } else {
+                // If no input is connected, we must manually supply texcoords for the shader
+                float w = fbo.getWidth();
+                float h = fbo.getHeight();
+                glBegin(GL_QUADS);
+                glTexCoord2f(0, 0); glVertex2f(0, 0);
+                glTexCoord2f(w, 0); glVertex2f(w, 0);
+                glTexCoord2f(w, h); glVertex2f(w, h);
+                glTexCoord2f(0, h); glVertex2f(0, h);
+                glEnd();
+            }
 
             shader.end();
         } else if (inputTex && inputTex->isAllocated()) {
@@ -91,6 +108,13 @@ public:
         fbo.end();
         
         getOutputPin("out")->textureVal = &fbo.getTexture();
+    }
+    
+    void drawNodeOverlay(float x, float y, float w, float h) override {
+        if (!compileSuccess && !compileErrorMessage.empty()) {
+            ofSetColor(255, 0, 0);
+            ofDrawBitmapString("COMPILE ERROR!", x + 10, y + h - 15);
+        }
     }
     
     bool compileShader() {

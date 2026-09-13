@@ -7,7 +7,7 @@
 #include "LoopPlugin.h"
 #include "ofxGui.h"
 #include "ofxCv.h"
-#include "ofxPostGlitch.h"
+#include "SafePostGlitch.h"
 #include "ofxSyphon.h"
 #include "MacHelper.h"
 
@@ -34,7 +34,7 @@ protected:
     ofxCv::ContourFinder contourFinder;
     
     // PostGlitch
-    std::unique_ptr<ofxPostGlitch> postGlitch;
+    std::unique_ptr<SafePostGlitch> postGlitch;
 
     // Parameter Groups
     ofParameterGroup allParameters;

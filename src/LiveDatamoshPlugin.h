@@ -26,6 +26,9 @@ public:
 
     bool loadVideo(string path) override;
 
+    ofTexture* overrideTexA = nullptr;
+    ofTexture* overrideTexB = nullptr;
+
 protected:
     void processDatamosh(ofTexture& sourceA, ofTexture& sourceB);
     void pixelSort(cv::Mat& mat);

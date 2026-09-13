@@ -30,6 +30,10 @@ ofRectangle NodeGui::getMaxSizeSliderRect() const {
     return ofRectangle(area.x + area.width - 210.0f, area.y - 22.0f, 200.0f, 10.0f);
 }
 
+ofRectangle NodeGui::getSaveBtnRect() const {
+    return ofRectangle(area.x + 10.0f, area.y - 30.0f, 120.0f, 25.0f);
+}
+
 // Size each node box to the number of pins it actually has. Plugin nodes
 // publish every parameter as a pin, so the old fixed 140px box squeezed 20+
 // pins into a few pixels each and the labels became an unreadable smear.
@@ -97,10 +101,25 @@ void NodeGui::draw() {
         ofSetLineWidth(1);
         ofSetColor(bDraggingMaxSize ? ofColor(0, 255, 255) : ofColor(120, 120, 130));
         ofDrawRectangle(sr);
+        ofNoFill();
+        ofSetLineWidth(1);
+        ofSetColor(bDraggingMaxSize ? ofColor(0, 255, 255) : ofColor(120, 120, 130));
+        ofDrawRectangle(sr);
         ofFill();
         ofSetColor(140, 140, 150);
         ofDrawBitmapString("Max node height: " + ofToString((int)maxNodeHeight),
                            sr.x - 230.0f, sr.y + 9.0f);
+    }
+    
+    // 1.5 Draw Save Button
+    {
+        ofRectangle sbtn = getSaveBtnRect();
+        bool hovering = sbtn.inside(ofGetMouseX(), ofGetMouseY());
+        ofFill();
+        ofSetColor(hovering ? ofColor(0, 180, 180) : ofColor(0, 120, 120));
+        ofDrawRectangle(sbtn);
+        ofSetColor(255);
+        ofDrawBitmapString("SAVE GRAPH", sbtn.x + 20, sbtn.y + 17);
     }
 
     // 2. Draw connections
@@ -232,6 +251,8 @@ void NodeGui::draw() {
             float textW = pName.length() * 8.0f;
             ofDrawBitmapString(pName, px - 12 - textW, py + 4);
         }
+        
+        node->drawNodeOverlay(node->pos.x, node->pos.y, node->size.x, node->size.y);
     }
     ofPopStyle();
     
@@ -300,10 +321,22 @@ void NodeGui::drawConnections() {
                             break;
                         }
                     }
-                    srcY += (srcPinIndex + 1) * srcSpacing;
+                    
+                    if (!srcNode->collapsed) {
+                        float srcSpacing = (srcNode->size.y - 30.0f) / (srcNode->outputs.size() + 1);
+                        srcY += (srcPinIndex + 1) * srcSpacing;
+                    } else {
+                        srcY -= 15.0f; // Center of header
+                    }
                     
                     float dstX = dstNode->pos.x;
-                    float dstY = dstNode->pos.y + 30.0f + (i + 1) * dstSpacing;
+                    float dstY = dstNode->pos.y + 30.0f;
+                    
+                    if (!dstNode->collapsed) {
+                        dstY += (i + 1) * dstSpacing;
+                    } else {
+                        dstY -= 15.0f; // Center of header
+                    }
                     
                     ofColor col = getPinTypeColor(pin.type);
                     float dx = std::max(40.0f, std::abs(dstX - srcX) * 0.5f);
@@ -455,7 +488,15 @@ void NodeGui::drawSettingsPanel() {
 
             ofSetColor(255);
             std::string valStr = (pin.type == PinType::FLOAT) ? ofToString(pin.floatVal, 2) : ofToString(pin.intVal);
-            ofDrawBitmapString(pin.name + " (" + valStr + ")", panelRect.x + 15, py + 10);
+            if (pin.name == "blendMode" || pin.name == "Blend Mode") {
+                static const std::vector<std::string> modeNames = {
+                    "Alpha", "Add", "Screen", "Multiply", "Subtract"
+                };
+                int modeIdx = ofClamp(pin.intVal, 0, (int)modeNames.size() - 1);
+                ofDrawBitmapString(pin.name + ": " + modeNames[modeIdx] + " (" + ofToString(pin.intVal) + ")", panelRect.x + 15, py + 10);
+            } else {
+                ofDrawBitmapString(pin.name + " (" + valStr + ")", panelRect.x + 15, py + 10);
+            }
 
             float sx = panelRect.x + 15;
             float sy = py + 16;
@@ -468,8 +509,7 @@ void NodeGui::drawSettingsPanel() {
             ofDrawRectangle(sx, sy, sw, sh);
             
             // Slider Fill
-            float minVal = 0.0f, maxVal = 1.0f;
-            getParamRange(pin.name, minVal, maxVal);
+            float minVal = pin.minVal, maxVal = pin.maxVal;
             
             float val = (pin.type == PinType::FLOAT) ? pin.floatVal : (float)pin.intVal;
             float pct = ofMap(val, minVal, maxVal, 0.0f, 1.0f, true);
@@ -599,6 +639,11 @@ ofColor NodeGui::getPinTypeColor(PinType type) {
 void NodeGui::mousePressed(int x, int y, int button) {
     if (!active || !nodeGraph) return;
 
+    if (getSaveBtnRect().inside(x, y)) {
+        nodeGraph->saveToJSON("graph_save.json");
+        return;
+    }
+
     if (bDropdownOpen) {
         float dropW = 150;
         float itemH = 25;
@@ -701,8 +746,7 @@ void NodeGui::mousePressed(int x, int y, int button) {
                             if (x >= sx && x <= sx + sw && y >= sy && y <= sy + sh) {
                                 bDraggingSlider = true;
                                 draggingParamName = pin.name;
-                                float minVal = 0.0f, maxVal = 1.0f;
-                                getParamRange(pin.name, minVal, maxVal);
+                                float minVal = pin.minVal, maxVal = pin.maxVal;
                                 float pct = ofClamp((x - sx) / sw, 0.0f, 1.0f);
                                 float newVal = minVal + pct * (maxVal - minVal);
                                 if (pin.type == PinType::FLOAT) {
@@ -805,8 +849,7 @@ void NodeGui::mouseDragged(int x, int y, int button) {
                     if (pin.name == draggingParamName && pin.connectedNodeId.empty()) {
                         float sx = panelRect.x + 15;
                         float sw = panelRect.width - 30;
-                        float minVal = 0.0f, maxVal = 1.0f;
-                        getParamRange(pin.name, minVal, maxVal);
+                        float minVal = pin.minVal, maxVal = pin.maxVal;
                         float pct = ofClamp((x - sx) / sw, 0.0f, 1.0f);
                         float newVal = minVal + pct * (maxVal - minVal);
                         if (pin.type == PinType::FLOAT) {

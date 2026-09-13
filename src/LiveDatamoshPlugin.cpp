@@ -88,8 +88,8 @@ void LiveDatamoshPlugin::update(InputManager& inputManager) {
         static ofTexture dummy; return dummy;
     };
 
-    ofTexture& texA = getTex(sourceSelectA, vidPlayerA);
-    ofTexture& texB = getTex(sourceSelectB, vidPlayerB);
+    ofTexture& texA = overrideTexA ? *overrideTexA : getTex(sourceSelectA, vidPlayerA);
+    ofTexture& texB = overrideTexB ? *overrideTexB : getTex(sourceSelectB, vidPlayerB);
 
     processDatamosh(texA, texB);
 }

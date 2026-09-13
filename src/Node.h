@@ -29,6 +29,8 @@ struct Pin {
     // Values
     float floatVal = 0.0f;
     int intVal = 0;
+    float minVal = 0.0f;
+    float maxVal = 1.0f;
     ofVec2f vec2Val;
     ofVec3f vec3Val;
     ofColor colorVal;
@@ -42,19 +44,27 @@ public:
     std::string id;
     std::string typeName;
     bool active = true;
+    float lastExecutionTimeMs = 0.0f;
     
     // GUI position for the node visual representation
     ofVec2f pos{100, 100};
     ofVec2f size{180, 140};
     // Collapsed nodes draw as just their header bar (double-click the header)
-    bool collapsed = false;
+    bool collapsed = true;
     
     std::vector<Pin> inputs;
     std::vector<Pin> outputs;
     
     virtual void setup(int width, int height) = 0;
     virtual void update() = 0;
-    virtual void draw() = 0;
+    virtual void draw() {}
+    
+    // Optional rendering over the node UI (like error texts or custom visualizations)
+    virtual void drawNodeOverlay(float x, float y, float w, float h) {}
+    
+    // Optional parameter drawing callback
+    virtual void keyPressed(int key) {}
+    virtual void keyReleased(int key) {}
     
     Pin* getInputPin(const std::string& name) {
         for (auto& p : inputs) {

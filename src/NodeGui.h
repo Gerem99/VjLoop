@@ -58,6 +58,7 @@ public:
 
 private:
     NodeGraph* nodeGraph = nullptr;
+    ofRectangle getSaveBtnRect() const;
     ofRectangle area;
     
     // Dropdown UI state

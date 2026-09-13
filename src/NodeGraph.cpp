@@ -1,5 +1,6 @@
 #include "NodeGraph.h"
 #include "DataPool.h"
+#include <chrono>
 
 NodeGraph::NodeGraph() {}
 NodeGraph::~NodeGraph() {}
@@ -151,7 +152,116 @@ void NodeGraph::update() {
     // frame's (a global pre-pass would read every pin one tick stale).
     for (auto& node : sortedNodes) {
         updatePinValues(node);
+        
+        auto start = std::chrono::high_resolution_clock::now();
+        
         node->update();
         node->draw();
+        
+        auto end = std::chrono::high_resolution_clock::now();
+        std::chrono::duration<float, std::milli> duration = end - start;
+        node->lastExecutionTimeMs = duration.count();
     }
+}
+
+void NodeGraph::saveToJSON(const std::string& path) {
+    ofJson j;
+    
+    ofJson nodesJson = ofJson::array();
+    for (auto& pair : nodes) {
+        auto node = pair.second;
+        ofJson nodeJson;
+        nodeJson["id"] = node->id;
+        nodeJson["x"] = node->pos.x;
+        nodeJson["y"] = node->pos.y;
+        
+        ofJson paramsJson = ofJson::array();
+        for (auto& pin : node->inputs) {
+            if (pin.type == PinType::FLOAT) {
+                paramsJson.push_back({{"name", pin.name}, {"val", pin.floatVal}, {"type", "float"}});
+            } else if (pin.type == PinType::INT) {
+                paramsJson.push_back({{"name", pin.name}, {"val", pin.intVal}, {"type", "int"}});
+            } else if (pin.type == PinType::COLOR) {
+                paramsJson.push_back({{"name", pin.name}, {"r", pin.colorVal.r}, {"g", pin.colorVal.g}, {"b", pin.colorVal.b}, {"a", pin.colorVal.a}, {"type", "color"}});
+            }
+        }
+        nodeJson["params"] = paramsJson;
+        nodesJson.push_back(nodeJson);
+    }
+    j["nodes"] = nodesJson;
+    
+    ofJson connsJson = ofJson::array();
+    for (auto& pair : nodes) {
+        for (auto& pin : pair.second->inputs) {
+            if (!pin.connectedNodeId.empty()) {
+                ofJson conn;
+                conn["srcNode"] = pin.connectedNodeId;
+                conn["srcPin"] = pin.connectedPinName;
+                conn["dstNode"] = pair.second->id;
+                conn["dstPin"] = pin.name;
+                connsJson.push_back(conn);
+            }
+            if (!pin.dataSourceName.empty()) {
+                ofJson ds;
+                ds["dstNode"] = pair.second->id;
+                ds["dstPin"] = pin.name;
+                ds["source"] = pin.dataSourceName;
+                connsJson.push_back(ds);
+            }
+        }
+    }
+    j["connections"] = connsJson;
+    
+    ofSaveJson(path, j);
+    ofLogNotice("NodeGraph") << "Saved graph to " << path;
+}
+
+void NodeGraph::loadFromJSON(const std::string& path) {
+    ofFile file(path);
+    if (!file.exists()) return;
+    
+    ofJson j = ofLoadJson(path);
+    if (j.empty()) return;
+    
+    clearConnections();
+    
+    if (j.contains("nodes")) {
+        for (auto& nj : j["nodes"]) {
+            std::string id = nj["id"];
+            auto node = getNode(id);
+            if (node) {
+                node->pos.x = nj["x"];
+                node->pos.y = nj["y"];
+                
+                if (nj.contains("params")) {
+                    for (auto& pj : nj["params"]) {
+                        std::string name = pj["name"];
+                        std::string type = pj["type"];
+                        auto pin = node->getInputPin(name);
+                        if (pin) {
+                            if (type == "float") pin->floatVal = pj["val"];
+                            else if (type == "int") pin->intVal = pj["val"];
+                            else if (type == "color") pin->colorVal = ofColor(pj["r"], pj["g"], pj["b"], pj["a"]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    
+    if (j.contains("connections")) {
+        for (auto& cj : j["connections"]) {
+            if (cj.contains("srcNode")) {
+                connect(cj["srcNode"], cj["srcPin"], cj["dstNode"], cj["dstPin"]);
+            } else if (cj.contains("source")) {
+                auto dstNode = getNode(cj["dstNode"]);
+                if (dstNode) {
+                    auto pin = dstNode->getInputPin(cj["dstPin"]);
+                    if (pin) pin->dataSourceName = cj["source"];
+                }
+            }
+        }
+    }
+    
+    ofLogNotice("NodeGraph") << "Loaded graph from " << path;
 }

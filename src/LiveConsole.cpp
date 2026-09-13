@@ -83,8 +83,11 @@ void LiveConsole::draw() {
     for (int i = 0; i < (int)shaderLines.size(); i++) {
         if (lineY > contentY + contentH - 25.0f) break;
         
-        // Highlight active line
-        if (editingShader && i == cursorLine) {
+        // Highlight active line or selection
+        if (editingShader && isAllSelected) {
+            ofSetColor(0, 100, 255, 60);
+            ofDrawRectangle(25, lineY - 12, editorWidth - 10, 16);
+        } else if (editingShader && i == cursorLine) {
             ofSetColor(0, 255, 255, 30);
             ofDrawRectangle(25, lineY - 12, editorWidth - 10, 16);
         }
@@ -161,7 +164,13 @@ void LiveConsole::draw() {
 void LiveConsole::keyPressed(int key) {
     if (!active) return;
     
-    // Toggle focus focus shortcut Ctrl+E (key code 5)
+    // Exit console
+    if (key == OF_KEY_ESC) {
+        active = false;
+        return;
+    }
+    
+    // Toggle focus shortcut Ctrl+E (key code 5)
     if (key == 5 || key == 4) { // Ctrl+E or Ctrl+D
         editingShader = !editingShader;
         if (editingShader) {
@@ -178,6 +187,78 @@ void LiveConsole::keyPressed(int key) {
     
     if (editingShader) {
         // --- SHADER EDITOR CONTROLS ---
+        bool isCmd = ofGetKeyPressed(OF_KEY_COMMAND) || ofGetKeyPressed(OF_KEY_CONTROL);
+        if (isCmd) {
+            if (key == 'a' || key == 'A' || key == 1) {
+                isAllSelected = true;
+                return;
+            } else if (key == 'c' || key == 'C' || key == 3) {
+                if (isAllSelected) {
+                    std::string allText = "";
+                    for (int i = 0; i < (int)shaderLines.size(); i++) {
+                        allText += shaderLines[i] + (i < (int)shaderLines.size() - 1 ? "\n" : "");
+                    }
+                    ofSetClipboardString(allText);
+                }
+                return;
+            } else if (key == 'v' || key == 'V' || key == 22) {
+                std::string clip = ofGetClipboardString();
+                if (clip.empty()) return;
+                
+                // Remove \r if present from Windows/Mac clipboards
+                clip.erase(std::remove(clip.begin(), clip.end(), '\r'), clip.end());
+                
+                std::vector<std::string> clipLines;
+                std::istringstream iss(clip);
+                std::string line;
+                while (std::getline(iss, line, '\n')) {
+                    clipLines.push_back(line);
+                }
+                // If it ends with \n, add an empty line to match typical paste behavior
+                if (!clip.empty() && clip.back() == '\n') {
+                    clipLines.push_back("");
+                }
+                
+                if (isAllSelected || shaderLines.empty()) {
+                    shaderLines = clipLines;
+                    if (shaderLines.empty()) shaderLines.push_back("");
+                    cursorLine = (int)shaderLines.size() - 1;
+                    cursorCol = (int)shaderLines[cursorLine].length();
+                    isAllSelected = false;
+                } else {
+                    if (!clipLines.empty()) {
+                        std::string left = shaderLines[cursorLine].substr(0, cursorCol);
+                        std::string right = shaderLines[cursorLine].substr(cursorCol);
+                        
+                        shaderLines[cursorLine] = left + clipLines[0];
+                        if (clipLines.size() == 1) {
+                            cursorCol += (int)clipLines[0].length();
+                        } else {
+                            for (size_t i = 1; i < clipLines.size() - 1; i++) {
+                                shaderLines.insert(shaderLines.begin() + cursorLine + i, clipLines[i]);
+                            }
+                            shaderLines.insert(shaderLines.begin() + cursorLine + clipLines.size() - 1, clipLines.back() + right);
+                            cursorLine += (int)clipLines.size() - 1;
+                            cursorCol = (int)clipLines.back().length();
+                        }
+                    }
+                }
+                return;
+            }
+        }
+        
+        // Handle deselection and clearing on typing
+        if (isAllSelected) {
+            if (key == OF_KEY_BACKSPACE || key == OF_KEY_RETURN || (key >= 32 && key < 127)) {
+                shaderLines.clear();
+                shaderLines.push_back("");
+                cursorLine = 0;
+                cursorCol = 0;
+            }
+            isAllSelected = false; // Deselect on any key press
+            if (key == OF_KEY_BACKSPACE) return; // Already cleared, prevent deleting previous line
+        }
+
         if (key == OF_KEY_UP) {
             if (cursorLine > 0) {
                 cursorLine--;

@@ -16,27 +16,33 @@ void AlchemyPlugin::setup(int width, int height) {
     ofClear(0, 0, 0, 0);
     canvas.end();
 
-    availableBrushes.push_back(make_shared<RibbonBrush>());
-    availableBrushes.push_back(make_shared<SplatterBrush>());
-    availableBrushes.push_back(make_shared<TraceBrush>());
-    availableBrushes.push_back(make_shared<PressureBrush>());
-    availableBrushes.push_back(make_shared<SpeedBrush>());
-    availableBrushes.push_back(make_shared<CalligraphicBrush>());
-    availableBrushes.push_back(make_shared<DripBrush>());
-    availableBrushes.push_back(make_shared<CascadeBrush>());
+    availableBrushes.clear();
+    availableBrushes.push_back(make_shared<RibbonBrush>());       // 0 -> Key 1
+    availableBrushes.push_back(make_shared<SplatterBrush>());     // 1 -> Key 2
+    availableBrushes.push_back(make_shared<TraceBrush>());        // 2 -> Key 3
+    availableBrushes.push_back(make_shared<PressureBrush>());     // 3 -> Key 4
+    availableBrushes.push_back(make_shared<SpeedBrush>());        // 4 -> Key 5
+    availableBrushes.push_back(make_shared<CalligraphicBrush>()); // 5 -> Key 6
+    availableBrushes.push_back(make_shared<DripBrush>());         // 6 -> Key 7
+    availableBrushes.push_back(make_shared<CascadeBrush>());      // 7 -> Key 8
 
-    if (!availableBrushes.empty()) {
-        activeBrush = availableBrushes[brushSelector];
-    }
+    int selector = ofClamp(brushSelector, 0, (int)availableBrushes.size() - 1);
+    activeBrush = availableBrushes[selector];
+
     ribbonBrush = dynamic_pointer_cast<RibbonBrush>(availableBrushes[0]);
     if (ribbonBrush) ribbonBrush->setCanvas(&canvas);
+
     cascadeBrush = dynamic_pointer_cast<CascadeBrush>(availableBrushes[7]);
     if (cascadeBrush) {
         cascadeBrush->setCanvas(&canvas);
         cascadeBrush->setCanvasSize(canvasWidth, canvasHeight);
     }
+
     dripBrush = dynamic_pointer_cast<DripBrush>(availableBrushes[6]);
-    if (dripBrush) dripBrush->setCanvas(&canvas);
+    if (dripBrush) {
+        dripBrush->setCanvas(&canvas);
+        dripBrush->setCanvasSize(canvasWidth, canvasHeight);
+    }
 
     params.setName("Alchemy Controls");
     params.add(active);
@@ -56,17 +62,16 @@ void AlchemyPlugin::setup(int width, int height) {
 void AlchemyPlugin::update(InputManager& inputManager) {
     if (doCycleColor) {
         hueValue += cycleSpeed;
-        if (hueValue > 255) hueValue = 0;
+        if (hueValue > 255.0f) hueValue = 0.0f;
     }
 
     if (activeBrush) {
-        int selector = ofClamp(brushSelector, 0, availableBrushes.size() - 1);
+        int selector = ofClamp(brushSelector, 0, (int)availableBrushes.size() - 1);
         activeBrush = availableBrushes[selector];
         activeBrush->update();
     }
-    // Keep settling/baking ribbon strands, cascade cards, and drips even while
-    // another brush is selected, so switching tools mid-animation doesn't
-    // leave them frozen in mid-air.
+
+    // Keep settling in-flight ribbons, cascades, and drips even when another brush is active
     if (ribbonBrush && activeBrush != ribbonBrush) ribbonBrush->update();
     if (cascadeBrush && activeBrush != cascadeBrush) cascadeBrush->update();
     if (dripBrush && activeBrush != dripBrush) dripBrush->update();
@@ -79,8 +84,6 @@ void AlchemyPlugin::draw(ofFbo& renderTarget, InputManager& inputManager) {
     canvas.draw(0, 0, renderTarget.getWidth(), renderTarget.getHeight());
     renderTarget.end();
 
-    // Ribbon strands / cascade cards still animating (not yet baked into the
-    // persistent canvas) are drawn live on top every frame.
     if (ribbonBrush) ribbonBrush->drawOverlay(renderTarget);
     if (cascadeBrush) cascadeBrush->drawOverlay(renderTarget);
 }
@@ -91,77 +94,469 @@ ofParameterGroup& AlchemyPlugin::getParameters() {
 
 void AlchemyPlugin::drawPreview(float x, float y, float w, float h, InputManager& inputManager) {
     ofPushStyle();
-    ofSetColor(0);
+    ofSetColor(10, 10, 14);
     ofDrawRectangle(x, y, w, h);
+
     ofSetColor(255);
     ofEnableAlphaBlending();
     canvas.draw(x, y, w, h);
 
-    // Live ribbon/cascade/drip animation, scaled from canvas-pixel space into
-    // whatever rect this preview is drawn at. Without this, the dedicated
-    // Alchemy drawing window (and the dashboard thumbnail) only ever showed
-    // the already-baked canvas - so drawing a ribbon looked like nothing was
-    // happening until it "popped in" on the master output once it settled.
+    // Live animating particles/ribbons/cards scaled to preview viewport
     ofPushMatrix();
     ofTranslate(x, y);
-    ofScale(w / canvasWidth, h / canvasHeight);
+    ofScale(w / (float)canvasWidth, h / (float)canvasHeight);
     if (ribbonBrush) ribbonBrush->drawLive();
     if (cascadeBrush) cascadeBrush->drawLive();
+    if (dripBrush) dripBrush->drawLive();
     ofPopMatrix();
 
+    // Symmetry Guide Lines (subtle visual indicator for live performance)
+    if (doMirrorH) {
+        ofSetColor(0, 255, 255, 50);
+        ofSetLineWidth(1.0f);
+        ofDrawLine(x + w * 0.5f, y, x + w * 0.5f, y + h);
+    }
+    if (doMirrorV) {
+        ofSetColor(255, 0, 128, 50);
+        ofSetLineWidth(1.0f);
+        ofDrawLine(x, y + h * 0.5f, x + w, y + h * 0.5f);
+    }
+
+    // Outer border
     ofNoFill();
-    ofSetColor(255, 0, 128, 200);
+    ofSetLineWidth(2.0f);
+    ofSetColor(255, 0, 128, 140);
     ofDrawRectangle(x, y, w, h);
-    ofSetColor(255);
-    ofDrawBitmapString(name, x + 10, y + 20);
+    ofFill();
+
+    // ========================================================================
+    // Live Performance HUD & Status Bar
+    // ========================================================================
+    if (showHud) {
+        float barH = 34.0f;
+        float barY = y + h - barH;
+        ofSetColor(8, 8, 12, 210);
+        ofDrawRectangle(x, barY, w, barH);
+        ofSetColor(255, 0, 128, 120);
+        ofSetLineWidth(1.0f);
+        ofDrawLine(x, barY, x + w, barY);
+
+        float curX = x + 12.0f;
+
+        // 1. Brush Badge
+        int bIdx = ofClamp(brushSelector, 0, (int)availableBrushes.size() - 1);
+        string bName = availableBrushes[bIdx]->getName();
+        ofSetColor(255, 0, 128);
+        ofDrawBitmapString("[" + ofToString(bIdx + 1) + "]", curX, barY + 22);
+        curX += 28.0f;
+
+        ofSetColor(255);
+        ofDrawBitmapString(ofToUpper(bName), curX, barY + 22);
+        curX += 110.0f;
+
+        // 2. Size & Tip Preview
+        ofSetColor(140, 140, 150);
+        ofDrawBitmapString("SIZE:", curX, barY + 22);
+        curX += 45.0f;
+        ofSetColor(0, 255, 255);
+        ofDrawBitmapString(ofToString(brushSensitivity.get(), 1), curX, barY + 22);
+        curX += 40.0f;
+
+        // Tip circle indicator
+        ofSetColor(colorPicker.get());
+        float tipR = ofClamp(brushSensitivity * 2.0f, 2.0f, 10.0f);
+        ofDrawCircle(curX, barY + 17, tipR);
+        curX += 24.0f;
+
+        // 3. Spatter Size
+        ofSetColor(140, 140, 150);
+        ofDrawBitmapString("SPATTER:", curX, barY + 22);
+        curX += 68.0f;
+        ofSetColor(0, 255, 255);
+        ofDrawBitmapString(ofToString((int)spatterSize.get()), curX, barY + 22);
+        curX += 40.0f;
+
+        // 4. Mirror Badges
+        ofSetColor(doMirrorH ? ofColor(0, 255, 255) : ofColor(70, 70, 80));
+        ofDrawBitmapString("MIRROR-H", curX, barY + 22);
+        curX += 80.0f;
+
+        ofSetColor(doMirrorV ? ofColor(255, 0, 128) : ofColor(70, 70, 80));
+        ofDrawBitmapString("MIRROR-V", curX, barY + 22);
+        curX += 85.0f;
+
+        // 5. Blend Mode
+        string blendNames[] = {"ALPHA", "MULTIPLY", "SCREEN", "ADD"};
+        int bm = ofClamp(blendModeSelector.get(), 0, 3);
+        ofSetColor(140, 140, 150);
+        ofDrawBitmapString("BLEND:", curX, barY + 22);
+        curX += 54.0f;
+        ofSetColor(255, 220, 0);
+        ofDrawBitmapString(blendNames[bm], curX, barY + 22);
+        curX += 75.0f;
+
+        // 6. Color Swatch & Cycle
+        ofSetColor(colorPicker.get());
+        ofDrawRectangle(curX, barY + 10, 14, 14);
+        ofNoFill();
+        ofSetColor(255);
+        ofDrawRectangle(curX, barY + 10, 14, 14);
+        ofFill();
+        curX += 22.0f;
+
+        if (doCycleColor) {
+            ofSetColor(0, 255, 128);
+            ofDrawBitmapString("CYCLE", curX, barY + 22);
+        }
+
+        // Cheatsheet hint on right
+        ofSetColor(100, 100, 110);
+        ofDrawBitmapString("[?] Shortcuts", x + w - 120, barY + 22);
+    }
+
+    // ========================================================================
+    // Temporary Action Toast Notification Banner
+    // ========================================================================
+    float elapsedSinceToast = ofGetElapsedTimef() - toastTime;
+    if (elapsedSinceToast < 1.8f && !toastMessage.empty()) {
+        float alpha = 1.0f;
+        if (elapsedSinceToast > 1.2f) {
+            alpha = ofMap(elapsedSinceToast, 1.2f, 1.8f, 1.0f, 0.0f);
+        }
+
+        float toastW = std::max(220.0f, (float)toastMessage.length() * 9.5f + 40.0f);
+        float toastH = 42.0f;
+        float toastX = x + (w - toastW) * 0.5f;
+        float toastY = y + 24.0f;
+
+        ofFill();
+        ofSetColor(12, 12, 18, (unsigned char)(235 * alpha));
+        ofDrawRectRounded(toastX, toastY, toastW, toastH, 6.0f);
+
+        ofNoFill();
+        ofSetLineWidth(2.0f);
+        ofSetColor(255, 0, 128, (unsigned char)(255 * alpha));
+        ofDrawRectRounded(toastX, toastY, toastW, toastH, 6.0f);
+        ofFill();
+
+        ofSetColor(255, 255, 255, (unsigned char)(255 * alpha));
+        ofDrawBitmapString(toastMessage, toastX + 20.0f, toastY + 26.0f);
+    }
+
+    // ========================================================================
+    // On-Screen Keyboard Cheatsheet Overlay (toggled with '?' or '/')
+    // ========================================================================
+    if (showCheatsheet) {
+        float panelW = std::min(460.0f, w - 40.0f);
+        float panelH = std::min(480.0f, h - 60.0f);
+        float panelX = x + (w - panelW) * 0.5f;
+        float panelY = y + (h - panelH) * 0.5f;
+
+        ofFill();
+        ofSetColor(10, 10, 16, 240);
+        ofDrawRectRounded(panelX, panelY, panelW, panelH, 8.0f);
+
+        ofNoFill();
+        ofSetLineWidth(2.0f);
+        ofSetColor(255, 0, 128);
+        ofDrawRectRounded(panelX, panelY, panelW, panelH, 8.0f);
+        ofFill();
+
+        ofSetColor(255);
+        ofDrawBitmapString("ALCHEMY LIVE SHORTCUTS", panelX + 20, panelY + 28);
+        ofSetColor(120, 120, 130);
+        ofDrawBitmapString("[?] to close", panelX + panelW - 110, panelY + 28);
+        ofSetColor(255, 0, 128);
+        ofDrawLine(panelX + 20, panelY + 38, panelX + panelW - 20, panelY + 38);
+
+        struct CheatEntry { string key; string desc; };
+        vector<CheatEntry> cheats = {
+            {"1 - 8", "Direct brush select (Ribbon..Cascade)"},
+            {"Tab / Left / Right", "Cycle next / previous brush"},
+            {"Backspace / Del / X", "Clear entire canvas"},
+            {"H / V", "Toggle Mirror Horizontal / Vertical"},
+            {"M", "Cycle Mirror modes (None, H, V, Both)"},
+            {"+ / -  or  [ / ]", "Increase / decrease brush size"},
+            {"< / >  or  { / }", "Increase / decrease spatter size"},
+            {"C", "Toggle auto color cycling"},
+            {"R", "Pick random vibrant color palette"},
+            {"K", "Toggle White / Black / Color ink"},
+            {"B", "Cycle blend mode (Alpha, Add, Screen..)"},
+            {"A", "Cycle opacity (100%, 75%, 50%, 25%)"},
+            {"? or /", "Toggle this shortcuts panel"}
+        };
+
+        float py = panelY + 62.0f;
+        for (const auto& c : cheats) {
+            ofSetColor(0, 255, 255);
+            ofDrawBitmapString(c.key, panelX + 24, py);
+            ofSetColor(220, 220, 230);
+            ofDrawBitmapString(c.desc, panelX + 175, py);
+            py += 22.0f;
+        }
+    }
+
     ofPopStyle();
 }
 
-void AlchemyPlugin::keyPressed(int key) {
-    if(key == 'h') doMirrorH = !doMirrorH;
-    if(key == 'v') doMirrorV = !doMirrorV;
-    if(key == OF_KEY_BACKSPACE) {
-        canvas.begin();
-        ofClear(0, 0, 0, 0);
-        canvas.end();
+void AlchemyPlugin::showToast(const std::string& msg) {
+    toastMessage = msg;
+    toastTime = ofGetElapsedTimef();
+}
+
+void AlchemyPlugin::clearCanvas() {
+    canvas.begin();
+    ofClear(0, 0, 0, 0);
+    canvas.end();
+    for (auto& b : availableBrushes) {
+        if (b) b->clear();
     }
-    if (key >= '1' && key <= '1' + (int)availableBrushes.size() - 1) {
-        brushSelector = key - '1';
-    }
-    if (key == '+' || key == '=') {
-        brushSensitivity = std::min(brushSensitivity + 0.5f, 20.0f);
-    }
-    if (key == '-' || key == '_') {
-        brushSensitivity = std::max(brushSensitivity - 0.5f, 0.1f);
+    showToast("CANVAS CLEARED");
+}
+
+void AlchemyPlugin::cycleBrush(int dir) {
+    int total = (int)availableBrushes.size();
+    if (total == 0) return;
+    int next = (brushSelector.get() + dir) % total;
+    if (next < 0) next += total;
+    brushSelector = next;
+    activeBrush = availableBrushes[brushSelector];
+    showToast("BRUSH: " + ofToUpper(activeBrush->getName()) + " [" + ofToString(brushSelector.get() + 1) + "]");
+}
+
+void AlchemyPlugin::cycleBlendMode() {
+    blendModeSelector = (blendModeSelector.get() + 1) % 4;
+    std::string modeNames[] = {"ALPHA", "MULTIPLY", "SCREEN", "ADD"};
+    showToast("BLEND: " + modeNames[blendModeSelector.get()]);
+}
+
+void AlchemyPlugin::cycleAlpha() {
+    float cur = alphaSlider.get();
+    if (cur > 200.0f) alphaSlider = 180.0f;
+    else if (cur > 140.0f) alphaSlider = 120.0f;
+    else if (cur > 80.0f) alphaSlider = 60.0f;
+    else alphaSlider = 255.0f;
+    showToast("ALPHA: " + ofToString((int)(alphaSlider.get() / 255.0f * 100.0f)) + "%");
+}
+
+void AlchemyPlugin::randomizeColor() {
+    static const ofColor palettes[] = {
+        ofColor(255, 255, 255), // Pure White
+        ofColor(255, 0, 128),   // Hot Magenta / Neon Pink
+        ofColor(0, 255, 255),   // Electric Cyan
+        ofColor(0, 255, 128),   // Acid Green
+        ofColor(255, 235, 0),   // Vivid Yellow
+        ofColor(255, 90, 0),    // Fiery Orange
+        ofColor(170, 60, 255),  // Electric Purple
+        ofColor(0, 160, 255),   // Vivid Azure
+        ofColor(255, 50, 80),   // Crimson
+        ofColor(20, 20, 20)     // Jet Black
+    };
+    static int pIdx = 0;
+    pIdx = (pIdx + 1) % (sizeof(palettes) / sizeof(palettes[0]));
+    colorPicker = palettes[pIdx];
+    lastCustomColor = colorPicker.get();
+    doCycleColor = false;
+    showToast("COLOR: #" + ofToHex(colorPicker.get().getHex()).substr(2));
+}
+
+void AlchemyPlugin::toggleInkContrast() {
+    ofColor current = colorPicker.get();
+    if (current.r > 240 && current.g > 240 && current.b > 240) {
+        // From white -> switch to deep black
+        colorPicker = ofColor(15, 15, 15);
+        showToast("INK: BLACK");
+    } else if (current.r < 30 && current.g < 30 && current.b < 30) {
+        // From black -> switch to vibrant accent
+        colorPicker = lastCustomColor;
+        showToast("INK: ACCENT COLOR");
+    } else {
+        // From color -> switch to white
+        lastCustomColor = current;
+        colorPicker = ofColor(255, 255, 255);
+        showToast("INK: WHITE");
     }
 }
 
+void AlchemyPlugin::keyPressed(int key) {
+    // 1. Direct Brush Selection: Keys '1' through '8'
+    if (key >= '1' && key <= '8') {
+        int idx = key - '1';
+        if (idx < (int)availableBrushes.size()) {
+            brushSelector = idx;
+            activeBrush = availableBrushes[brushSelector];
+            showToast("BRUSH: " + ofToUpper(activeBrush->getName()) + " [" + ofToString(idx + 1) + "]");
+        }
+        return;
+    }
+
+    // 2. Brush Cycling: Tab or Left / Right Arrows
+    if (key == OF_KEY_TAB || key == OF_KEY_RIGHT) {
+        cycleBrush(1);
+        return;
+    }
+    if (key == OF_KEY_LEFT) {
+        cycleBrush(-1);
+        return;
+    }
+
+    // 3. Clear Canvas: Backspace (8), Delete (127), or 'x'/'X'
+    if (key == OF_KEY_BACKSPACE || key == OF_KEY_DEL || key == 127 || key == 8 || key == 'x' || key == 'X') {
+        clearCanvas();
+        return;
+    }
+
+    // 4. Mirror Controls
+    if (key == 'h' || key == 'H') {
+        doMirrorH = !doMirrorH;
+        showToast(doMirrorH ? "MIRROR HORIZONTAL: ON" : "MIRROR HORIZONTAL: OFF");
+        return;
+    }
+    if (key == 'v' || key == 'V') {
+        doMirrorV = !doMirrorV;
+        showToast(doMirrorV ? "MIRROR VERTICAL: ON" : "MIRROR VERTICAL: OFF");
+        return;
+    }
+    if (key == 'm' || key == 'M') {
+        if (!doMirrorH && !doMirrorV) {
+            doMirrorH = true; doMirrorV = false;
+            showToast("MIRROR: HORIZONTAL");
+        } else if (doMirrorH && !doMirrorV) {
+            doMirrorH = false; doMirrorV = true;
+            showToast("MIRROR: VERTICAL");
+        } else if (!doMirrorH && doMirrorV) {
+            doMirrorH = true; doMirrorV = true;
+            showToast("MIRROR: QUAD (H + V)");
+        } else {
+            doMirrorH = false; doMirrorV = false;
+            showToast("MIRROR: OFF");
+        }
+        return;
+    }
+
+    // 5. Brush Size / Sensitivity: + / = / ] / UP and - / _ / [ / DOWN
+    if (key == '+' || key == '=' || key == ']' || key == OF_KEY_UP) {
+        brushSensitivity = std::min(30.0f, brushSensitivity.get() + 0.5f);
+        showToast("SIZE: " + ofToString(brushSensitivity.get(), 1));
+        return;
+    }
+    if (key == '-' || key == '_' || key == '[' || key == OF_KEY_DOWN) {
+        brushSensitivity = std::max(0.2f, brushSensitivity.get() - 0.5f);
+        showToast("SIZE: " + ofToString(brushSensitivity.get(), 1));
+        return;
+    }
+
+    // 6. Spatter Size: . / > / } and , / < / {
+    if (key == '.' || key == '>' || key == '}') {
+        spatterSize = std::min(60.0f, spatterSize.get() + 2.0f);
+        showToast("SPATTER: " + ofToString((int)spatterSize.get()));
+        return;
+    }
+    if (key == ',' || key == '<' || key == '{') {
+        spatterSize = std::max(0.0f, spatterSize.get() - 2.0f);
+        showToast("SPATTER: " + ofToString((int)spatterSize.get()));
+        return;
+    }
+
+    // 7. Color Controls
+    if (key == 'c' || key == 'C') {
+        doCycleColor = !doCycleColor;
+        showToast(doCycleColor ? "COLOR CYCLING: ON" : "COLOR CYCLING: OFF");
+        return;
+    }
+    if (key == 'r' || key == 'R') {
+        randomizeColor();
+        return;
+    }
+    if (key == 'k' || key == 'K') {
+        toggleInkContrast();
+        return;
+    }
+
+    // 8. Blend Mode Cycling
+    if (key == 'b' || key == 'B') {
+        cycleBlendMode();
+        return;
+    }
+
+    // 9. Opacity / Alpha Cycling
+    if (key == 'a' || key == 'A') {
+        cycleAlpha();
+        return;
+    }
+
+    // 10. Help Cheatsheet Overlay
+    if (key == '?' || key == '/') {
+        showCheatsheet = !showCheatsheet;
+        showToast(showCheatsheet ? "CHEATSHEET: OPEN" : "CHEATSHEET: CLOSED");
+        return;
+    }
+}
+
+void AlchemyPlugin::keyReleased(int key) {}
+
 void AlchemyPlugin::mousePressed(int x, int y, int button) {
-    // If we're coming from the drawing window, coordinates are already 0-1920, 0-1080
-    // If from main window, they are raw. 
-    // We should map from window size to canvas size.
-    float mx = ofMap(x, 0, ofGetCurrentWindow()->getWidth(), 0, canvasWidth);
-    float my = ofMap(y, 0, ofGetCurrentWindow()->getHeight(), 0, canvasHeight);
+    float curW = ofGetCurrentWindow()->getWidth();
+    float curH = ofGetCurrentWindow()->getHeight();
+    if (curW <= 0) curW = canvasWidth;
+    if (curH <= 0) curH = canvasHeight;
+
+    float mx = ofMap(x, 0, curW, 0, canvasWidth);
+    float my = ofMap(y, 0, curH, 0, canvasHeight);
     
     lastMousePoint_main = ofPoint(mx, my);
     lastMousePoint_mirrorH = ofPoint(canvasWidth - mx, my);
     lastMousePoint_mirrorV = ofPoint(mx, canvasHeight - my);
     lastMousePoint_mirrorHV = ofPoint(canvasWidth - mx, canvasHeight - my);
     
-    if (activeBrush) activeBrush->setup();
+    if (activeBrush) {
+        activeBrush->setup();
+        ofColor c = colorPicker;
+        if (doCycleColor) c.setHsb(hueValue, 255, 255);
+        c.a = alphaSlider;
+        ofBlendMode mode = OF_BLENDMODE_ALPHA;
+        switch(blendModeSelector) {
+            case 1: mode = OF_BLENDMODE_MULTIPLY; break;
+            case 2: mode = OF_BLENDMODE_SCREEN; break;
+            case 3: mode = OF_BLENDMODE_ADD; break;
+        }
+        activeBrush->updateSettings(c, brushSensitivity, mode);
+    }
 }
 
 void AlchemyPlugin::mouseReleased(int x, int y, int button) {
-    // Called unconditionally (not just on the active brush) so a ribbon
-    // strand still being dragged always lets go of the cursor even if the
-    // brush selector got changed mid-drag - it doesn't have to wait on
-    // RibbonBrush's own auto-release safety-net timeout.
-    if (ribbonBrush) ribbonBrush->mouseReleased();
+    if (!activeBrush) return;
+
+    float curW = ofGetCurrentWindow()->getWidth();
+    float curH = ofGetCurrentWindow()->getHeight();
+    if (curW <= 0) curW = canvasWidth;
+    if (curH <= 0) curH = canvasHeight;
+
+    float mx = ofMap(x, 0, curW, 0, canvasWidth);
+    float my = ofMap(y, 0, curH, 0, canvasHeight);
+    ofPoint p(mx, my);
+
+    activeBrush->mouseReleased(p);
+    
+    if (doMirrorH) {
+        activeBrush->mouseReleased(ofPoint(canvasWidth - p.x, p.y));
+    }
+    if (doMirrorV) {
+        activeBrush->mouseReleased(ofPoint(p.x, canvasHeight - p.y));
+    }
+    if (doMirrorH && doMirrorV) {
+        activeBrush->mouseReleased(ofPoint(canvasWidth - p.x, canvasHeight - p.y));
+    }
 }
 
 void AlchemyPlugin::mouseDragged(int x, int y, int button) {
-    float mx = ofMap(x, 0, ofGetCurrentWindow()->getWidth(), 0, canvasWidth);
-    float my = ofMap(y, 0, ofGetCurrentWindow()->getHeight(), 0, canvasHeight);
+    float curW = ofGetCurrentWindow()->getWidth();
+    float curH = ofGetCurrentWindow()->getHeight();
+    if (curW <= 0) curW = canvasWidth;
+    if (curH <= 0) curH = canvasHeight;
+
+    float mx = ofMap(x, 0, curW, 0, canvasWidth);
+    float my = ofMap(y, 0, curH, 0, canvasHeight);
     ofPoint current_p(mx, my);
 
     float totalDist = ofDist(lastMousePoint_main.x, lastMousePoint_main.y, current_p.x, current_p.y);
@@ -178,38 +573,13 @@ void AlchemyPlugin::mouseDragged(int x, int y, int button) {
 
     if (!activeBrush) return;
 
-    // Sub-step fast drags so brushes stamp continuously instead of leaving
-    // gaps between dabs when OS mouse-move events land several pixels apart.
-    // `speed` stays the real distance covered by this whole event (matching
-    // the original per-event semantics) - dividing it by `steps` would flatten
-    // it to a near-constant value regardless of actual drag speed, which is
-    // what made Pressure (size-by-speed) and Speed (brightness-by-speed)
-    // stop reacting to anything and look identical to Trace.
-    // Capped at 32: uncapped, a fast swipe (totalDist in the hundreds of px)
-    // at the default 2px spacing could hit 100+ sub-steps, each calling
-    // activeBrush->draw() up to 4x for mirrors - for Splatter's 40-circles-
-    // per-call that's thousands of immediate-mode draws from a single mouse
-    // event, which is what made the whole plugin feel sluggish on any brisk
-    // stroke. A few missed dabs on an extreme-speed swipe is a fine trade
-    // for not tanking the frame rate.
     float spacing = std::max(2.0f, brushSensitivity * 0.5f);
     int steps = ofClamp((int)(totalDist / spacing), 1, 32);
     float speed = totalDist;
 
-    // One begin/end + one blend-mode toggle for the whole event (main + up to
-    // 3 mirrors, times however many sub-steps) instead of each brush->draw()
-    // call opening/closing the FBO and blend state on its own.
-    // No ofEnableSmoothing() here - the original Alchemy is unfiltered Java2D,
-    // and matching its raw/jagged look means staying hard-edged, not anti-aliased.
     canvas.begin();
     ofPushStyle();
-    // Every ofDrawCircle call re-tessellates a fresh polygon at the current
-    // circle resolution (default ~22 segments) - each dab is a real heap
-    // allocation + vertex build, not free. A lower-poly circle also reads as
-    // more "unfiltered lo-fi Java2D", not less, so this is a pure win here.
-    // ofPushStyle/ofPopStyle save and restore it, so this can't leak into any
-    // other plugin's circles.
-    ofSetCircleResolution(10);
+    ofSetCircleResolution(12);
     ofEnableBlendMode(mode);
 
     ofPoint prevMain = lastMousePoint_main;

@@ -20,6 +20,7 @@ void InputManager::setup() {
 
     // Initialize Syphon
     syphonDir.setup();
+    syphonClient.setup();
     syphonFbo.allocate(1280, 720, GL_RGB);
     syphonFbo.getTexture().setTextureMinMagFilter(GL_NEAREST, GL_NEAREST);
     
@@ -38,7 +39,13 @@ void InputManager::update() {
         bool hasServer = !servers.empty();
         if (hasServer) {
             int idx = ofClamp(syphonServerIndex, 0, servers.size() - 1);
-            syphonClient.set(servers[idx]);
+            std::string serverID = servers[idx].appName + ":" + servers[idx].serverName;
+            
+            if (serverID != lastSyphonServerName) {
+                syphonClient.set(servers[idx]);
+                lastSyphonServerName = serverID;
+                ofLogNotice("InputManager") << "Connected to Syphon Server: " << serverID;
+            }
         }
 
         // Drawing an ofxSyphonClient that was never set() logs a "not setup"

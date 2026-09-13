@@ -58,6 +58,8 @@ private:
     ofParameter<string> currentVideoPath{"Video Path", ""};
     ofParameter<void> videoPathTrigger{"Select Video File"};
     
+    std::string lastSyphonServerName = "";
+    
     void onCamDeviceChanged(int& index);
     void onVideoPathChanged(string& path);
     void onVideoPathTriggered();

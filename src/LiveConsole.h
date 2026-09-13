@@ -31,6 +31,7 @@ private:
     int cursorLine = 0;
     int cursorCol = 0;
     bool editingShader = false; // Toggle focus: false = command line, true = shader editor
+    bool isAllSelected = false;
     
     void executeCommand(const std::string& cmd);
     void compileShaderFromEditor();

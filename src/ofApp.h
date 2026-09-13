@@ -3,13 +3,7 @@
 #include "ofMain.h"
 #include "ofxGui.h"
 #include "ofxSyphon.h"
-#include "LoopPlugin.h"
-#include "GlitchLibraryPlugin.h"
-#include "LiveDatamoshPlugin.h"
-#include "AlchemyPlugin.h"
-#include "AlchemyV2Plugin.h"
-#include "RuttEtraPlugin.h"
-#include "TextGeneratorPlugin.h"
+
 #include "InputManager.h"
 #include "SystemManager.h"
 #include "NodeGraph.h"
@@ -48,28 +42,19 @@ private:
     
     // Master Composition
     ofFbo masterFbo;
-    ofFbo pluginIntermediateFbo;
-    ofFbo chainFbo; // Snapshot of masterFbo per-plugin, feeds "Chain" input source
     ofxSyphonServer masterServer;
     
     // Core Managers
     InputManager inputManager;
     SystemManager systemManager;
     
-    // Plugins
-    std::vector<std::shared_ptr<LoopPlugin>> plugins;
-    int selectedPluginIndex = -1;
+    // VjLoop v2 Node Engine
+    NodeGraph nodeGraph;
+    LiveConsole liveConsole;
+    NodeGui nodeGui;
+    HelpOverlay helpOverlay;
     
-    // Main UI
-    ofxPanel pluginGui; // Dynamic panel for selected plugin
-    static constexpr float kPluginGuiViewportHeight = 480.0f; // clip long panels instead of letting them spill off-screen
-    static constexpr float kPluginGuiScrollbarWidth = 6.0f;
-    float pluginGuiScroll = 0.0f;
-    bool draggingPluginGuiScrollbar = false;
-    float pluginGuiScrollbarGrabDy = 0.0f;
-    void drawPluginGui();
-    ofRectangle getPluginGuiScrollbarTrack() const;
-    ofRectangle getPluginGuiScrollbarThumb(const ofRectangle& track, float contentHeight) const;
+    // Master Preview Window
     ofRectangle previewRect{1080.0f, 590.0f, 500.0f, 281.0f};
     ofRectangle previousPreviewRect;
     bool previewFullscreen = false;
@@ -78,15 +63,10 @@ private:
     bool resizingPreview = false;
     ofVec2f dragOffset;
     
-    // VjLoop v2 Node Engine
-    NodeGraph nodeGraph;
-    LiveConsole liveConsole;
-    NodeGui nodeGui;
-    HelpOverlay helpOverlay;
-    int engineMode = 0; // 0: Plugins, 1: Node Graph
-    
+    bool showProfiler = false;
+    uint64_t lastProfilerReportTime = 0;
+
     void setupNodeGraph();
-    void updatePluginGui();
     void onGlobalClear();
     
     bool bInitialized = false;

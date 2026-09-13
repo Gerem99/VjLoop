@@ -4,12 +4,23 @@ obj/
 *.o
 *.d
 
-# Ignore Xcode User State
+# OS Artifacts
+.DS_Store
+*.DS_Store
+
+# Xcode User State & Workspace
 *.xcuserdata/
 *.xcworkspace/xcuserdata/
+*.xcuserstate
+*.mode1v3
+*.mode2v3
+*.perspectivev3
 
-# Ignore API Keys and Secrets
+# API Keys and Secrets
 api_key.txt
 
-# Ignore xcodebuild output
+# xcodebuild output
 build/
+
+# Scratch & Diff Files
+alchemy_diff.txt

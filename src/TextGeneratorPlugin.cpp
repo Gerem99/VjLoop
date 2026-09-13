@@ -161,10 +161,6 @@ void TextGeneratorPlugin::update(InputManager& inputManager) {
     }
 
     // Debounced Font Index Loading
-    static int lastFontIndex = -1;
-    static float lastFontIndexChangeTime = 0;
-    static int pendingFontIndex = -1;
-    
     if (fontIndexSlider != lastFontIndex) {
         if (fontIndexSlider != pendingFontIndex) {
             pendingFontIndex = fontIndexSlider;
@@ -178,10 +174,6 @@ void TextGeneratorPlugin::update(InputManager& inputManager) {
     }
 
     // Debounced Font Size Loading
-    static int lastLoadedFontSize = -1;
-    static float lastFontSizeChangeTime = 0;
-    static int pendingFontSize = -1;
-    
     if (fontSizeSlider != lastLoadedFontSize) {
         if (fontSizeSlider != pendingFontSize) {
             pendingFontSize = fontSizeSlider;

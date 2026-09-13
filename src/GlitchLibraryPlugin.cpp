@@ -41,7 +41,7 @@ void GlitchLibraryPlugin::setup(int width, int height) {
     currentGray.allocate(160, 120, OF_PIXELS_GRAY);
 
     // ofxPostGlitch setup
-    postGlitch = std::make_unique<ofxPostGlitch>();
+    postGlitch = std::make_unique<SafePostGlitch>();
     postGlitch->setup(&combinedInputFbo);
     for (int i = 0; i < 17; i++) {
         postGlitch->setFx((ofxPostGlitchType)i, false);
